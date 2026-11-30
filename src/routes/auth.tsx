@@ -2,7 +2,6 @@ import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
-import { lovable } from "@/integrations/lovable";
 import { toast } from "sonner";
 import { ValidatedField } from "@/components/ValidatedField";
 import {
@@ -151,12 +150,14 @@ function AuthPage() {
   async function signInWithGoogle() {
     setLoading(true);
     try {
-      const result = await lovable.auth.signInWithOAuth("google", {
-        redirect_uri: window.location.origin,
+      // Supabase redirects the browser to Google's consent screen, then back to
+      // `redirectTo` with a session; this function does not resume after that.
+      const redirectTo = nextPath ? `${window.location.origin}${nextPath}` : window.location.origin;
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo, queryParams: { prompt: "select_account" } },
       });
-      if (result.error) throw result.error;
-      if (result.redirected) return;
-      goNext();
+      if (error) throw error;
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Google sign-in failed");
     } finally {

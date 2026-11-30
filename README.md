@@ -69,7 +69,7 @@ npm i
 npm run dev
 ```
 
-> `bun run dev` / `npm run dev` needs `LOVABLE_API_KEY` set (in `.env.local` or the shell), or every page returns 500 — the auth email webhook route reads it when the app loads. A placeholder is fine locally if you do not send email. No other variable is required at startup; Supabase values come from the committed `.env`.
+> No variable is required at startup; Supabase values come from the committed `.env`. Auth email (sign-up confirmation, magic link, password reset) is sent by **Supabase's own SMTP settings** — configure them in the Supabase dashboard. Booking-confirmation email is not wired to a provider yet: with `RESEND_API_KEY` unset the send is skipped and the booking still succeeds.
 
 ## Tests
 
@@ -80,8 +80,8 @@ Public API reference: see `docs/api.md`.
 
 ## Secrets: what may and may not live in the repo
 
-- **May**: publishable values only — Supabase URL / anon (publishable) key, project ID, the referrer-restricted Google Maps browser key. These are in `.env`, which Lovable Cloud regenerates; do not delete it.
-- **Must not**: Supabase service-role key, Razorpay key secret / webhook secret, `LOVABLE_API_KEY`, database passwords, private keys. Store them in Project Settings -> Secrets (or `.env.local`, which is git-ignored, for local work).
+- **May**: publishable values only — Supabase URL / anon (publishable) key, project ID, the referrer-restricted Google Maps browser key. These are in the committed `.env`.
+- **Must not**: Supabase service-role key, Razorpay key secret / webhook secret, `RESEND_API_KEY`, database passwords, private keys. Store them in Project Settings -> Secrets (or `.env.local`, which is git-ignored, for local work).
 - `.env.example` lists every variable name with placeholders. Rotate any secret that is ever pasted into chat, an issue, or a commit.
 
 ## End-to-end tests (Playwright, non-payment flows)

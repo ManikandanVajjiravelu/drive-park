@@ -2,7 +2,7 @@
 
 ## Environment variables
 
-See `.env.example` for every name. Public `VITE_*`/Supabase publishable values live in `.env` (managed by Lovable Cloud). Server secrets (`SUPABASE_SERVICE_ROLE_KEY`, `LOVABLE_API_KEY`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`) live only in Project Settings -> Secrets. Use Razorpay **live** keys only in production, test keys everywhere else.
+See `.env.example` for every name. Public `VITE_*`/Supabase publishable values live in `.env` (managed by Lovable Cloud). Server secrets (`SUPABASE_SERVICE_ROLE_KEY`, `RESEND_API_KEY`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`) live only in Project Settings -> Secrets. Use Razorpay **live** keys only in production, test keys everywhere else.
 
 ## Deploy
 
