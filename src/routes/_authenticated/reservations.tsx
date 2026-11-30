@@ -19,6 +19,7 @@ import {
   Printer,
   Pencil,
   Car,
+  CalendarDays,
   MessageCircle,
   Star,
 } from "lucide-react";
@@ -29,6 +30,7 @@ import { disputeStage, isHeldOpen, ownerMinutesLeft } from "@/lib/disputes-windo
 import { PayNowButton } from "@/components/PayNowButton";
 import { BookAgainButton } from "@/components/BookAgainButton";
 import { ArrivalActions } from "@/components/ArrivalActions";
+import { Skeleton } from "@/components/ui/skeleton";
 import type { Reservation, Slot } from "@/lib/queries";
 
 type ReservationWithSlot = Reservation & { slot: Slot | null };
@@ -115,16 +117,32 @@ function MyReservations() {
     }
   }
 
-  if (isLoading) return <div className="p-6 text-sm text-muted-foreground">Loading…</div>;
+  if (isLoading)
+    return (
+      <div className="pb-24" role="status" aria-live="polite">
+        <span className="sr-only">Loading your bookings…</span>
+        <div className="bg-[var(--surface-dark)] px-5 pt-8 pb-4">
+          <Skeleton className="h-7 w-40 rounded-lg" />
+        </div>
+        <div className="space-y-6 px-4 py-5">
+          {[0, 1].map((i) => (
+            <div key={i} className="space-y-3">
+              <Skeleton className="h-3 w-20" />
+              <Skeleton className="h-40 w-full rounded-2xl" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
   if (isError)
     return (
-      <div className="p-6 text-center space-y-3">
+      <div className="space-y-3 p-6 text-center" role="alert">
         <p className="text-sm text-destructive">
           Couldn't load bookings. {error instanceof Error ? error.message : ""}
         </p>
         <button
           onClick={() => refetch()}
-          className="rounded-xl bg-primary px-4 py-2 text-sm font-bold text-primary-foreground"
+          className="pressable min-h-11 rounded-xl bg-primary px-5 text-sm font-bold text-primary-foreground"
         >
           Retry
         </button>
@@ -136,7 +154,7 @@ function MyReservations() {
       <div className="bg-[var(--surface-dark)] text-white px-5 pt-8 pb-4">
         <h1 className="text-2xl font-black">My Bookings</h1>
       </div>
-      <div className="px-4 py-4 space-y-6">
+      <div className="space-y-8 px-4 py-5">
         {active.length > 0 && (
           <Section title="Active">
             {active.map((r) => (
@@ -154,7 +172,7 @@ function MyReservations() {
         {past.length > 0 && (
           <Section title="Past">
             {past.map((r) => (
-              <div key={r.id} className="rounded-2xl bg-card border border-border p-4">
+              <div key={r.id} className="rounded-2xl border border-border bg-card p-5">
                 <div className="font-semibold">{r.slot?.name ?? "Slot"}</div>
                 <div className="text-xs text-muted-foreground">
                   {new Date(r.start_time).toLocaleString()} · ₹{billedAmount(r)}
@@ -165,26 +183,26 @@ function MyReservations() {
                     {r.vehicle_plate}
                   </div>
                 )}
-                <div className="mt-2 flex gap-2 flex-wrap">
+                <div className="mt-3 flex flex-wrap gap-2">
                   {r.status === "completed" && new Date(r.end_time).getTime() <= Date.now() && (
                     <button
                       onClick={() => setReviewing({ slotId: r.slot_id, reservationId: r.id })}
-                      className="text-xs font-semibold text-primary-foreground bg-primary px-3 py-1.5 rounded-lg flex items-center gap-1"
+                      className="pressable flex min-h-11 items-center gap-1 rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground"
                     >
-                      <Star className="w-3 h-3" />
+                      <Star className="h-3 w-3" />
                       Leave review
                     </button>
                   )}
                   <button
                     onClick={() => setReceipt(r as ReservationWithSlot)}
-                    className="text-xs font-semibold border border-border px-3 py-1.5 rounded-lg flex items-center gap-1"
+                    className="pressable flex min-h-11 items-center gap-1 rounded-lg border border-border px-3.5 text-xs font-semibold"
                   >
-                    <Receipt className="w-3 h-3" />
+                    <Receipt className="h-3 w-3" />
                     Receipt
                   </button>
                   <BookAgainButton
                     reservation={r}
-                    className="text-xs font-semibold border border-primary text-primary px-3 py-1.5 rounded-lg flex items-center gap-1"
+                    className="pressable flex min-h-11 items-center gap-1 rounded-lg border border-primary px-3.5 text-xs font-semibold text-primary"
                   />
                 </div>
               </div>
@@ -192,7 +210,21 @@ function MyReservations() {
           </Section>
         )}
         {reservations.length === 0 && (
-          <p className="text-center text-sm text-muted-foreground py-8">No bookings yet.</p>
+          <div className="flex flex-col items-center px-6 py-14 text-center">
+            <div className="grid h-16 w-16 place-items-center rounded-2xl bg-secondary text-primary">
+              <CalendarDays className="h-7 w-7" aria-hidden />
+            </div>
+            <h2 className="mt-4 text-lg font-black">No bookings yet</h2>
+            <p className="mt-1 max-w-[16rem] text-sm leading-relaxed text-muted-foreground">
+              Your active, upcoming and past parking sessions will appear here.
+            </p>
+            <Link
+              to="/map"
+              className="pressable mt-5 inline-flex min-h-11 items-center justify-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground"
+            >
+              Find parking
+            </Link>
+          </div>
         )}
       </div>
       {reviewing && (
@@ -210,10 +242,10 @@ function MyReservations() {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div>
-      <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-2">
+      <h2 className="mb-3 text-[11px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
         {title}
       </h2>
-      <div className="space-y-3">{children}</div>
+      <div className="space-y-4">{children}</div>
     </div>
   );
 }
@@ -494,7 +526,7 @@ function UpcomingCard({
   const policy = (slot?.cancellation_policy ?? "moderate") as "flexible" | "moderate" | "strict";
   const share = cancellationRefundShare(policy, r.start_time, Date.now(), r.created_at);
   return (
-    <div className="rounded-2xl bg-card border border-border p-4">
+    <div className="rounded-2xl border border-border bg-card p-5">
       <div className="font-bold">{slot?.name}</div>
       <div className="text-xs text-muted-foreground">{new Date(r.start_time).toLocaleString()}</div>
       <div className="mt-1 text-sm font-semibold">
@@ -518,14 +550,14 @@ function UpcomingCard({
         <Link
           to="/messages/$reservationId"
           params={{ reservationId: r.id }}
-          className="rounded-xl bg-foreground text-background py-2 text-xs font-semibold flex items-center justify-center gap-1"
+          className="pressable flex min-h-11 items-center justify-center gap-1 rounded-xl bg-foreground px-3 text-xs font-semibold text-background"
         >
-          <MessageCircle className="w-3.5 h-3.5" />
+          <MessageCircle className="h-3.5 w-3.5" />
           Message host
         </Link>
         <button
           onClick={() => onCancel(r.id, slot, r.start_time)}
-          className="rounded-xl border border-destructive text-destructive py-2 text-xs font-semibold"
+          className="pressable flex min-h-11 items-center justify-center rounded-xl border border-destructive px-3 text-xs font-semibold text-destructive"
         >
           Cancel
         </button>
@@ -658,15 +690,30 @@ function ReviewModal({
   }
 
   return (
-    <div className="fixed inset-0 bg-black/60 grid place-items-center z-50 p-4" onClick={onClose}>
-      <div className="bg-card rounded-2xl p-5 w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
-        <h3 className="font-bold text-lg">Rate this spot</h3>
-        <div className="flex gap-1 my-3">
+    <div
+      className="fixed inset-0 z-50 grid place-items-center bg-[var(--surface-dark)]/70 p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="review-title"
+        className="w-full max-w-sm rounded-2xl bg-card p-6"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h3 id="review-title" className="text-lg font-bold">
+          Rate this spot
+        </h3>
+        <div className="my-3 flex gap-1" role="group" aria-label="Rating">
           {[1, 2, 3, 4, 5].map((n) => (
             <button
               key={n}
               onClick={() => setRating(n)}
-              className={`text-3xl ${n <= rating ? "text-primary" : "text-muted"}`}
+              aria-label={`${n} star${n > 1 ? "s" : ""}`}
+              aria-pressed={n <= rating}
+              className={`pressable grid min-h-11 min-w-11 place-items-center rounded-xl text-3xl ${
+                n <= rating ? "text-primary" : "text-muted-foreground"
+              }`}
             >
               ★
             </button>
@@ -679,17 +726,17 @@ function ReviewModal({
           placeholder="Optional comment"
           className="w-full border border-input rounded-xl p-3 text-sm"
         />
-        <div className="flex gap-2 mt-3">
+        <div className="mt-3 flex gap-2">
           <button
             onClick={onClose}
-            className="flex-1 rounded-xl border border-border py-2 text-sm font-semibold"
+            className="pressable min-h-11 flex-1 rounded-xl border border-border text-sm font-semibold"
           >
             Cancel
           </button>
           <button
             disabled={busy}
             onClick={submit}
-            className="flex-1 rounded-xl bg-primary py-2 text-sm font-bold text-primary-foreground disabled:opacity-60"
+            className="pressable min-h-11 flex-1 rounded-xl bg-primary text-sm font-bold text-primary-foreground disabled:opacity-60"
           >
             {busy ? "…" : "Post"}
           </button>
