@@ -127,6 +127,13 @@
       "when": 1791760000000,
       "tag": "0017_dispute_resolution",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1791770000000,
+      "tag": "0018_extension_settlement_guard",
+      "breakpoints": true
     }
   ]
 }

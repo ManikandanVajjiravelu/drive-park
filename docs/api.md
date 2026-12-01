@@ -7,14 +7,14 @@ Amounts are **paise** (integers) in payment responses; the client never sends pr
 
 - `Idempotency-Key: <uuid>` (optional, recommended) on `POST /bookings` and `POST /payments/order`. A repeat with the same key returns the first response.
 - Rate limits are per user and fail closed: `429` with `Retry-After: <seconds>`.
-- Errors: `{ "error": "message" }` with 400 (validation), 401 (auth), 403, 404, 409 (conflict: slot taken, hold limit, already paid, extension pending), 429, 500.
+- Errors: `{ "error": "message" }` with 400 (validation), 401 (auth), 403, 404, 409 (conflict: slot taken, hold limit, already paid, extension pending, unpaid balance, refund in progress), 429, 500.
 
 ## Bookings — `POST /api/public/bookings`
 
 Body: `{ "action": "create" | "extend" | "end" | "cancel", ... }`
 
 - `create`: `{ slotId, startTime (ISO), duration, rateType: "hourly"|"daily"|"monthly", vehicleId?, promoCode? }`. `duration` limits: hourly 0.5–24 in 0.5 h steps; daily 1–30 whole days; monthly 1–12 whole months (400 otherwise). Optional `expectedTotal` (₹, before promo): if the server price differs by more than ₹1 the call fails with 409 "Price changed to ₹X…". A slot marked full by its host blocks only bookings starting within the next 2 hours. Returns the reservation with a 15‑minute `payment_expires_at` hold. Max 2 unexpired unpaid holds per user.
-- `extend`: `{ reservationId, minutes }`. Stores a `pending_extension` (one at a time, 10‑minute expiry). The end time moves **only after** the extra payment is captured. If the slot was taken meanwhile, the extension payment is refunded automatically.
+- `extend`: `{ reservationId, minutes }`. The booking must be settled first: if money is still owed beyond a ₹10 tolerance the call fails with 409 and the outstanding amount, and while a refund is queued it fails with 409 "adjustment in progress". Stores a `pending_extension` (one at a time, 15‑minute expiry). The end time moves **only after** the extra payment is captured. If the slot was taken meanwhile, the extension payment is refunded automatically. When the computed extension price is 0 the end time moves immediately.
 - `end`: `{ reservationId }`. Pro‑rata charge for time used, minimum 1 hour but never more than charged. Returns `{ finalPrice, refund }`.
 - `cancel`: `{ reservationId }`. Only before start. Refund share follows the slot policy (see below). Returns `{ refunded }`.
 

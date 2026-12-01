@@ -21,6 +21,7 @@ import {
   type RateType,
 } from "@/lib/quote";
 import type { SlotAvailability } from "@/lib/queries";
+import { balancePaise } from "@/lib/payments.server";
 import {
   REFUND_CONFIG,
   cancellationRefundShare,
@@ -501,12 +502,35 @@ export async function extendBooking(userId: string, id: string, minutes: number)
     .gt("end_time", r.end_time);
   if ((clash ?? 0) > 0) throw new BookingError("The slot is booked right after you", 409);
 
-  const extra = extensionCost(r, minutes) ?? (await legacyExtensionCost(db, r, minutes));
-  const paid = (await capturedPayments(id)).length > 0;
+  // A booking must be settled before it can grow: money is only collected up front. The tolerance
+  // is the minimum refund, so rounding can never block an otherwise settled booking.
+  const tolerance = REFUND_CONFIG.minRefundRupees * 100;
+  const balance = await balancePaise(id);
+  if (balance < -tolerance) {
+    const { data: open } = await db
+      .from("refunds")
+      .select("id")
+      .eq("reservation_id", id)
+      .in("status", ["queued", "pending"])
+      .limit(1);
+    if (open?.length)
+      throw new BookingError("This booking has an adjustment in progress. Try again shortly.", 409);
+    throw new BookingError(
+      `This booking has an outstanding balance of ₹${Math.ceil(-balance / 100)}. Settle it before extending.`,
+      409,
+    );
+  }
 
-  if (extra <= 0 || !paid) {
+  const extra = extensionCost(r, minutes) ?? (await legacyExtensionCost(db, r, minutes));
+  const pending = r.pending_extension as { expires_at?: string } | null;
+  const pendingLive = !!pending?.expires_at && new Date(pending.expires_at).getTime() > Date.now();
+
+  if (extra <= 0) {
+    if (pendingLive)
+      throw new BookingError("An extension is already waiting for payment on this booking", 409);
+
     const price = Number(r.total_price) + extra;
-    const { error } = await db
+    const { data: won, error } = await db
       .from("reservations")
       .update({
         end_time: newEnd.toISOString(),
@@ -515,12 +539,16 @@ export async function extendBooking(userId: string, id: string, minutes: number)
         extended_minutes: (r.extended_minutes ?? 0) + minutes,
         pending_extension: null,
       })
-      .eq("id", id);
+      .eq("id", id)
+      // Only an extendable booking may be extended: end, cancel and expiry can win the race.
+      .in("status", ["active", "upcoming"])
+      .select("id");
     if (error) {
       if (/no_overlap|exclusion/i.test(error.message))
         throw new BookingError("The slot is booked right after you", 409);
       throw new BookingError("Could not extend", 500);
     }
+    if (!won?.length) throw new BookingError("This booking can no longer be extended", 409);
     return { extraCost: extra, endTime: newEnd.toISOString(), needsPayment: false };
   }
 
