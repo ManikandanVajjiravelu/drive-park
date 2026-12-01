@@ -27,7 +27,8 @@ const SECRET_SKIP_BASENAMES = new Set(["bun.lock", ".env.example"]);
 const POSTGRES_URL = /postgres(?:ql)?:\/\/[^\s:@/]+:([^\s@/]+)@/;
 const POSTGRES_PLACEHOLDERS = new Set(["YOUR_PASSWORD", "[YOUR-PASSWORD]", "password"]);
 const SECRET_PATTERNS = [
-  /Demo123/,
+  // Built from parts so this file never matches its own Rule B.
+  new RegExp("Demo" + "123"),
   /eyJ[A-Za-z0-9_-]{30,}\.[A-Za-z0-9_-]{10,}/,
   /(?:sb_secret_|rzp_live_|sk_live_)[A-Za-z0-9_-]{10,}/,
 ];
