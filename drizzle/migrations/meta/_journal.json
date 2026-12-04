@@ -141,6 +141,13 @@
       "when": 1791780000000,
       "tag": "0019_slot_availability_updated_at",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1791790000000,
+      "tag": "0020_vehicle_dimensions",
+      "breakpoints": true
     }
   ]
 }

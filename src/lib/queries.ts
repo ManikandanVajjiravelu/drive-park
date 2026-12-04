@@ -64,6 +64,9 @@ export type Vehicle = {
   make: string | null;
   colour: string | null;
   is_default: boolean;
+  /** Optional clearance data (migration 0020); null means the driver did not say. */
+  height_cm?: number | null;
+  width_cm?: number | null;
 };
 
 export type ArrivalIssue = {

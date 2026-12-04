@@ -1052,29 +1052,35 @@ export type Database = {
         Row: {
           colour: string | null
           created_at: string
+          height_cm: number | null
           id: string
           is_default: boolean
           make: string | null
           plate: string
           user_id: string
+          width_cm: number | null
         }
         Insert: {
           colour?: string | null
           created_at?: string
+          height_cm?: number | null
           id?: string
           is_default?: boolean
           make?: string | null
           plate: string
           user_id: string
+          width_cm?: number | null
         }
         Update: {
           colour?: string | null
           created_at?: string
+          height_cm?: number | null
           id?: string
           is_default?: boolean
           make?: string | null
           plate?: string
           user_id?: string
+          width_cm?: number | null
         }
         Relationships: []
       }

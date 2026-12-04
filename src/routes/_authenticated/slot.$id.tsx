@@ -44,6 +44,7 @@ import { slotAmenities, POLICY_META } from "@/lib/amenities";
 import { PayNowButton } from "@/components/PayNowButton";
 import { HoldCountdown } from "@/components/HoldCountdown";
 import { scanPassUrl } from "@/lib/scan-pass";
+import { fitMessage, fitVerdict, isFitWarning } from "@/lib/vehicle-fit";
 
 type SlotSearch = { start?: string; length?: number; rate?: "hourly" | "daily" | "monthly" };
 
@@ -172,6 +173,10 @@ function SlotDetail() {
   void priceEpoch;
   const total = breakdown ? breakdown.grandTotal : rate * duration;
   const isOwner = !!myProfile && myProfile.user_id === slot.owner_id;
+  // Advisory only: compares the selected vehicle's optional dimensions with the space's
+  // limits. Missing data yields "unknown", never a warning.
+  const selectedVehicle = vehicles.find((v) => v.id === vehicleId) ?? null;
+  const fit = fitVerdict(selectedVehicle, slot);
   const msPerUnit = rateType === "hourly" ? 3600e3 : rateType === "daily" ? 86400e3 : 30 * 86400e3;
   const hoursError = checkWithinHours(
     hours,
@@ -641,6 +646,14 @@ function SlotDetail() {
                 </div>
               )}
             </div>
+            {isFitWarning(fit) && (
+              <p
+                role="status"
+                className="rounded-xl border-2 border-amber-500/60 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-800 dark:text-amber-300"
+              >
+                {fitMessage(fit)} This space may not fit your vehicle.
+              </p>
+            )}
             {breakdown ? (
               <PriceBreakdownCard
                 breakdown={breakdown}

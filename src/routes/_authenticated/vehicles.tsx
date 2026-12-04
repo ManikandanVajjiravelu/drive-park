@@ -7,6 +7,12 @@ import { toast } from "sonner";
 import { ArrowLeft, Plus, Trash2, Star } from "lucide-react";
 import { ValidatedField } from "@/components/ValidatedField";
 import { vehicleNumberSchema, vehicleModelSchema, formatPlate, validate } from "@/lib/validation";
+import {
+  MAX_VEHICLE_CM,
+  MIN_VEHICLE_CM,
+  formatCentimetres,
+  parseCentimetres,
+} from "@/lib/vehicle-fit";
 
 export const Route = createFileRoute("/_authenticated/vehicles")({
   component: VehiclesPage,
@@ -19,10 +25,16 @@ function VehiclesPage() {
   const [plate, setPlate] = useState("");
   const [make, setMake] = useState("");
   const [colour, setColour] = useState("");
+  // Optional clearance data; empty is fine, out-of-range or fractional is an error.
+  const [height, setHeight] = useState("");
+  const [width, setWidth] = useState("");
   const [busy, setBusy] = useState(false);
 
   const plateValid = validate(vehicleNumberSchema, plate) === null;
   const modelValid = !make || validate(vehicleModelSchema, make) === null;
+  const heightCm = parseCentimetres(height);
+  const widthCm = parseCentimetres(width);
+  const dimsValid = heightCm !== undefined && widthCm !== undefined;
 
   async function addVehicle() {
     if (!plateValid) {
@@ -44,6 +56,8 @@ function VehiclesPage() {
       plate: plate.trim().toUpperCase(),
       make: make.trim() || null,
       colour: colour.trim() || null,
+      height_cm: heightCm ?? null,
+      width_cm: widthCm ?? null,
       is_default: isFirst,
     });
     setBusy(false);
@@ -55,6 +69,8 @@ function VehiclesPage() {
     setPlate("");
     setMake("");
     setColour("");
+    setHeight("");
+    setWidth("");
     setAdding(false);
     qc.invalidateQueries({ queryKey: ["my-vehicles"] });
   }
@@ -119,8 +135,47 @@ function VehiclesPage() {
               />
               <ValidatedField label="Colour" value={colour} onChange={setColour} />
             </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block">
+                <span className="block text-xs font-semibold uppercase text-muted-foreground">
+                  Height (cm)
+                </span>
+                <input
+                  value={height}
+                  onChange={(e) => setHeight(e.target.value)}
+                  inputMode="numeric"
+                  placeholder={`50–${MAX_VEHICLE_CM}`}
+                  aria-invalid={heightCm === undefined}
+                  aria-describedby="vehicle-dims-hint"
+                  className={`mt-1 w-full rounded-xl border bg-background px-3 py-2 text-sm ${heightCm === undefined ? "border-destructive" : "border-input"}`}
+                />
+              </label>
+              <label className="block">
+                <span className="block text-xs font-semibold uppercase text-muted-foreground">
+                  Width (cm)
+                </span>
+                <input
+                  value={width}
+                  onChange={(e) => setWidth(e.target.value)}
+                  inputMode="numeric"
+                  placeholder={`50–${MAX_VEHICLE_CM}`}
+                  aria-invalid={widthCm === undefined}
+                  aria-describedby="vehicle-dims-hint"
+                  className={`mt-1 w-full rounded-xl border bg-background px-3 py-2 text-sm ${widthCm === undefined ? "border-destructive" : "border-input"}`}
+                />
+              </label>
+            </div>
+            <p id="vehicle-dims-hint" className="text-[11px] text-muted-foreground">
+              Optional — lets Usop warn you before you book a space your car cannot fit.
+            </p>
+            {!dimsValid && (
+              <p role="alert" className="text-xs font-medium text-destructive">
+                Use whole centimetres between {MIN_VEHICLE_CM} and {MAX_VEHICLE_CM}, or leave it
+                blank.
+              </p>
+            )}
             <button
-              disabled={busy || !plateValid || !modelValid}
+              disabled={busy || !plateValid || !modelValid || !dimsValid}
               onClick={addVehicle}
               className="w-full rounded-xl bg-primary py-2.5 font-bold text-primary-foreground disabled:opacity-60"
             >
@@ -143,6 +198,13 @@ function VehiclesPage() {
               <div className="text-xs text-muted-foreground truncate">
                 {[v.make, v.colour].filter(Boolean).join(" · ") || "—"}
               </div>
+              {(v.height_cm || v.width_cm) && (
+                <div className="text-[11px] text-muted-foreground">
+                  {v.height_cm ? `H ${formatCentimetres(v.height_cm)}` : ""}
+                  {v.height_cm && v.width_cm ? " · " : ""}
+                  {v.width_cm ? `W ${formatCentimetres(v.width_cm)}` : ""}
+                </div>
+              )}
             </div>
             <button
               onClick={() => setDefault(v.id)}
