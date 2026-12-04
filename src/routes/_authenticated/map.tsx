@@ -1,10 +1,10 @@
 import { RouteError, RouteNotFound } from "@/components/RouteError";
-import { useEffect, useState, lazy, Suspense, useMemo } from "react";
+import { useCallback, useEffect, useRef, useState, lazy, Suspense, useMemo } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { searchSlotsForWindow } from "@/lib/search.functions";
-import { sortResults, type SortMode, type QuoteReason } from "@/lib/quote";
+import type { QuoteReason } from "@/lib/quote";
 import { DURATION_LIMITS } from "@/lib/bookings.schema";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -21,8 +21,28 @@ import type { Map3DItem } from "@/components/Map3DDialog";
 import { demandFromOccupancy, occupancyPercent, type DemandLevel } from "@/lib/pricing";
 import { DemandBadge } from "@/components/PriceBreakdownCard";
 import { ClientOnly } from "@/components/ClientOnly";
-import { MapPin, List as ListIcon, Filter, Heart, Navigation2, LocateFixed } from "lucide-react";
-import { distanceLabel, priceSliderRange } from "@/lib/google-maps";
+import {
+  MapPin,
+  List as ListIcon,
+  Filter,
+  Heart,
+  Navigation2,
+  LocateFixed,
+  Search,
+} from "lucide-react";
+import { priceSliderRange } from "@/lib/google-maps";
+import {
+  facetCounts,
+  haversineKm,
+  matchesFilters,
+  sortForMap,
+  viewportMoved,
+  walkTimeLabel,
+  SEARCH_RESULT_CAP,
+  type LatLng,
+  type MapFilters,
+  type MapSortMode,
+} from "@/lib/map-helpers";
 import { AMENITIES, slotAmenities, type AmenityKey } from "@/lib/amenities";
 import { SLOT_TYPE_LABELS, type SlotType } from "@/lib/pricing";
 import { toast } from "sonner";
@@ -38,6 +58,15 @@ export const Route = createFileRoute("/_authenticated/map")({
 });
 
 const CHENNAI: [number, number] = [13.05, 80.24];
+
+/** The pill stays off until the camera has been still for this long. */
+const AREA_PILL_DEBOUNCE_MS = 400;
+
+const SORT_TABS: { mode: MapSortMode; label: string }[] = [
+  { mode: "best", label: "Best match" },
+  { mode: "price", label: "Cheapest" },
+  { mode: "distance", label: "Closest" },
+];
 
 const REASON_TEXT: Record<QuoteReason, string | null> = {
   ok: null,
@@ -57,16 +86,6 @@ type WindowQuery = {
   lat: number;
   lng: number;
 };
-
-function haversine(a: [number, number], b: [number, number]) {
-  const R = 6371;
-  const dLat = ((b[0] - a[0]) * Math.PI) / 180;
-  const dLng = ((b[1] - a[1]) * Math.PI) / 180;
-  const s =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos((a[0] * Math.PI) / 180) * Math.cos((b[0] * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
-}
 
 function MapPage() {
   const { data: slots = [] } = useSlots();
@@ -91,20 +110,24 @@ function MapPage() {
   } | null>(null);
   const [vehicle, setVehicle] = useState<"all" | "car" | "bike" | "both">("all");
   const [rate, setRate] = useState<"hourly" | "daily" | "monthly">("hourly");
-  const range = useMemo(() => priceSliderRange(slots, rate), [slots, rate]);
   // null = no limit chosen yet → the slider sits at the max, hiding nothing.
   const [maxPriceChoice, setMaxPriceChoice] = useState<number | null>(null);
-  const maxPrice = maxPriceChoice ?? range.max;
-  useEffect(() => setMaxPriceChoice(null), [rate]);
   const [amenities, setAmenities] = useState<Set<AmenityKey>>(new Set());
   const [slotTypes, setSlotTypes] = useState<Set<SlotType>>(new Set());
   const [showFilters, setShowFilters] = useState(false);
+  const [sortMode, setSortMode] = useState<MapSortMode>("best");
+  const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
+  const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  // Camera and the area the driver last searched, for the "search this area" pill.
+  const [viewport, setViewport] = useState<LatLng | null>(null);
+  const [lastSearchedViewport, setLastSearchedViewport] = useState<LatLng | null>(null);
+  const [showAreaPill, setShowAreaPill] = useState(false);
 
   // "When?" time-window search.
   const [arrive, setArrive] = useState(() => localInput(Date.now() + 15 * 60000));
   const [length, setLength] = useState(2);
   const [win, setWin] = useState<WindowQuery | null>(null);
-  const [sortMode, setSortMode] = useState<SortMode>("distance");
   const lim = DURATION_LIMITS[rate];
   const lengthOk =
     length >= lim.min && length <= lim.max && Number.isInteger(length / lim.step + 1e-9);
@@ -121,43 +144,119 @@ function MapPage() {
     setWin(null);
     setLength(rate === "hourly" ? 2 : 1);
   }, [rate]);
-  function submitWindow() {
-    const ms = Date.parse(arrive);
-    if (Number.isNaN(ms) || !lengthOk) return;
-    setWin({
-      startTime: new Date(ms).toISOString(),
-      duration: length,
-      rateType: rate,
-      lat: anchor[0],
-      lng: anchor[1],
-    });
-  }
   const results = useMemo(
     () => new Map((search.data ?? []).map((r) => [r.slotId, r])),
     [search.data],
   );
   const windowActive = !!win && search.isSuccess;
-  const windowPrices = useMemo(
-    () =>
-      windowActive
-        ? new Map(
-            slots.map((s) => {
-              const r = results.get(s.id);
-              return [
-                s.id,
-                {
-                  total: r?.totalPrice ?? 0,
-                  available: !!r?.available,
-                  reasonText: r ? REASON_TEXT[r.reason] : "Not available",
-                },
-              ] as const;
-            }),
-          )
-        : undefined,
-    [windowActive, slots, results],
-  );
+
+  /**
+   * Window availability and totals are only ever what searchSlotsForWindow returned for
+   * this window — the map never computes a price or an availability verdict itself
+   * (AGENTS.md: quotes come from quoteFromData/quoteWindow). A slot the search did not
+   * return keeps an unknown verdict instead of being relabelled "unavailable".
+   */
+  const windowPrices = useMemo(() => {
+    if (!windowActive) return undefined;
+    return new Map(
+      slots.map((s) => {
+        const r = results.get(s.id);
+        return [
+          s.id,
+          r
+            ? { total: r.totalPrice, available: r.available, reasonText: REASON_TEXT[r.reason] }
+            : { total: null, available: null, reasonText: null },
+        ] as const;
+      }),
+    );
+  }, [windowActive, slots, results]);
 
   const favSet = useMemo(() => new Set(favorites.map((f) => f.slot_id)), [favorites]);
+
+  const anchor = useMemo<[number, number]>(
+    () => (destination ? [destination.lat, destination.lng] : origin),
+    [destination, origin],
+  );
+
+  /** The price the driver actually sees on a pin: the window total, or the listed rate. */
+  const priceOf = useCallback(
+    (s: Slot): number | null => {
+      if (windowActive) {
+        const r = results.get(s.id);
+        // Not in this area's results → unknown, which is never treated as expensive.
+        return r ? r.totalPrice : null;
+      }
+      const value = Number((s as unknown as Record<string, number>)[`${rate}_rate`]);
+      return Number.isFinite(value) ? value : null;
+    },
+    [windowActive, results, rate],
+  );
+
+  // Window totals are much larger than an hourly rate, so the slider follows whichever
+  // price is on the pins. With no window this is exactly the old listed-rate range.
+  const range = useMemo(() => {
+    if (windowActive && results.size > 0) {
+      const totals = [...results.values()].map((r) => ({
+        hourly_rate: r.totalPrice,
+        daily_rate: r.totalPrice,
+        monthly_rate: r.totalPrice,
+      }));
+      return priceSliderRange(totals, "hourly");
+    }
+    return priceSliderRange(slots, rate);
+  }, [windowActive, results, slots, rate]);
+  const maxPrice = maxPriceChoice ?? range.max;
+  // A new rate type or a new window changes what "price" means: start from the new max.
+  useEffect(() => setMaxPriceChoice(null), [rate]);
+  useEffect(() => setMaxPriceChoice(null), [win]);
+
+  const filters: MapFilters = useMemo(
+    () => ({
+      vehicle,
+      rate,
+      amenities: [...amenities],
+      slotTypes: [...slotTypes],
+      maxPrice,
+    }),
+    [vehicle, rate, amenities, slotTypes, maxPrice],
+  );
+
+  const filtered = useMemo(
+    () => slots.filter((s) => matchesFilters(s, filters, priceOf)),
+    [slots, filters, priceOf],
+  );
+
+  // Counts for the filter labels ("CCTV (12)"); they follow every other active filter.
+  const counts = useMemo(
+    () =>
+      facetCounts(slots, filters, priceOf, {
+        amenityKeys: AMENITIES.map((a) => a.key),
+        slotTypeKeys: Object.keys(SLOT_TYPE_LABELS),
+        rateKeys: ["hourly", "daily", "monthly"],
+      }),
+    [slots, filters, priceOf],
+  );
+
+  const sorted = useMemo(() => {
+    const rateKey = `${rate}_rate` as const;
+    const items = filtered.map((s) => {
+      const r = results.get(s.id);
+      return {
+        s,
+        available: windowActive ? !!r?.available : true,
+        distance: haversineKm({ lat: anchor[0], lng: anchor[1] }, { lat: s.lat, lng: s.lng }),
+        price: windowActive ? (r ? r.totalPrice : null) : Number(s[rateKey]),
+        rating: Number(s.rating) || 0,
+      };
+    });
+    return sortForMap(items, sortMode).map((i) => i.s);
+  }, [filtered, anchor, results, windowActive, sortMode, rate]);
+  const openCount = windowActive
+    ? sorted.filter((s) => results.get(s.id)?.available).length
+    : sorted.filter((s) => s.status === "open").length;
+
+  // The server caps the window search; anything past the cap is off the list, not closed.
+  const truncated = (search.data?.length ?? 0) === SEARCH_RESULT_CAP;
 
   function locate(userAsked: boolean) {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
@@ -199,44 +298,67 @@ function MapPage() {
     };
   }, [qc]);
 
-  const anchor = useMemo<[number, number]>(
-    () => (destination ? [destination.lat, destination.lng] : origin),
-    [destination, origin],
-  );
-
-  const filtered = useMemo(() => {
-    const rateKey = `${rate}_rate` as const;
-    return slots.filter((s) => {
-      if (vehicle !== "all" && s.vehicle_type !== vehicle && s.vehicle_type !== "both")
-        return false;
-      const price = windowActive
-        ? (results.get(s.id)?.totalPrice ?? 0)
-        : (s as unknown as Record<string, number>)[rateKey];
-      if (!windowActive && price > maxPrice) return false;
-      if (slotTypes.size && !slotTypes.has((s.slot_type ?? "standard_car") as SlotType))
-        return false;
-      for (const a of amenities) if (!s[a]) return false;
-      return true;
+  function submitWindow() {
+    const ms = Date.parse(arrive);
+    if (Number.isNaN(ms) || !lengthOk) return;
+    setWin({
+      startTime: new Date(ms).toISOString(),
+      duration: length,
+      rateType: rate,
+      lat: anchor[0],
+      lng: anchor[1],
     });
-  }, [slots, vehicle, rate, maxPrice, amenities, slotTypes, windowActive, results]);
+    // Remember where the driver was looking; the pill only appears after they pan away.
+    setLastSearchedViewport(viewport ?? { lat: anchor[0], lng: anchor[1] });
+  }
 
-  const sorted = useMemo(() => {
-    const rateKey = `${rate}_rate` as const;
-    const items = filtered.map((s) => {
-      const r = results.get(s.id);
-      return {
-        s,
-        available: windowActive ? !!r?.available : true,
-        distance: haversine(anchor, [s.lat, s.lng]),
-        price: windowActive ? (r?.totalPrice ?? Infinity) : Number(s[rateKey]),
-        rating: Number(s.rating) || 0,
-      };
+  /**
+   * One click, one search. A typed destination remains the anchor, and the viewport only
+   * supplies lat/lng when there is no destination — the parameters of the existing
+   * searchSlotsForWindow call (startTime, duration, rateType, lat, lng) are reused as-is,
+   * so the per-user search rate limit is never hit by panning.
+   */
+  function searchThisArea() {
+    if (!win || search.isFetching) return;
+    const point = viewport ?? { lat: anchor[0], lng: anchor[1] };
+    setLastSearchedViewport(point);
+    setShowAreaPill(false);
+    if (destination) {
+      // Destination stays the anchor: same parameters, one explicit re-request.
+      void search.refetch();
+      return;
+    }
+    if (point.lat === win.lat && point.lng === win.lng) void search.refetch();
+    else setWin({ ...win, lat: point.lat, lng: point.lng });
+  }
+
+  // Debounce the offer: only a camera that stayed put for a moment counts as a pan.
+  useEffect(() => {
+    if (!win || !viewport || search.isFetching) {
+      setShowAreaPill(false);
+      return;
+    }
+    if (!viewportMoved(viewport, lastSearchedViewport)) {
+      setShowAreaPill(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowAreaPill(true), AREA_PILL_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [win, viewport, lastSearchedViewport, search.isFetching]);
+
+  const handleViewportChange = useCallback((next: LatLng) => setViewport(next), []);
+
+  /** Pin ↔ card sync: selecting scrolls the card into view; SlotMap focuses the pin. */
+  const selectSlot = useCallback((id: string) => {
+    setSelectedSlotId(id);
+    requestAnimationFrame(() => {
+      cardRefs.current.get(id)?.scrollIntoView({
+        behavior: "smooth",
+        inline: "center",
+        block: "nearest",
+      });
     });
-    return sortResults(items, sortMode).map((i) => i.s);
-  }, [filtered, anchor, results, windowActive, sortMode, rate]);
-  const openCount = windowActive
-    ? sorted.filter((s) => results.get(s.id)?.available).length
-    : sorted.filter((s) => s.status === "open").length;
+  }, []);
 
   // 3D (flagged). Locked policy for every slot except the caller's own; exact data is
   // requested only for own slots — never for other users' slots.
@@ -301,6 +423,20 @@ function MapPage() {
     }
     qc.invalidateQueries({ queryKey: ["my-favorites"] });
   }
+
+  const walkFor = (s: Slot) =>
+    walkTimeLabel(
+      haversineKm({ lat: anchor[0], lng: anchor[1] }, { lat: s.lat, lng: s.lng }) * 1000,
+      destination?.label ?? null,
+    );
+
+  /** Strip price: the window total when there is one, otherwise the listed rate. */
+  const stripPrice = (s: Slot) => {
+    const total = windowPrices?.get(s.id)?.total;
+    if (total != null) return `₹${total} total`;
+    const unit = rate === "hourly" ? "hr" : rate === "daily" ? "day" : "month";
+    return `₹${s[`${rate}_rate`]}/${unit}`;
+  };
 
   return (
     <div className="flex flex-col" style={{ minHeight: "calc(100dvh - 5rem)" }}>
@@ -441,6 +577,19 @@ function MapPage() {
           </button>
           <ThemeQuickToggle className="bg-white/10 text-white shrink-0" />
         </div>
+
+        <div role="group" aria-label="Sort results" className="mt-3 flex gap-1.5">
+          {SORT_TABS.map((tab) => (
+            <button
+              key={tab.mode}
+              onClick={() => setSortMode(tab.mode)}
+              aria-pressed={sortMode === tab.mode}
+              className={`min-h-9 px-3 rounded-full text-xs font-semibold ${sortMode === tab.mode ? "bg-primary text-primary-foreground" : "bg-white/10 text-white/80"}`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
         {locNotice && (
           <p role="status" className="mt-2 text-xs text-white/80">
             {locNotice}
@@ -448,7 +597,14 @@ function MapPage() {
         )}
 
         {showFilters && (
-          <div className="mt-4 space-y-3 text-xs animate-in fade-in slide-in-from-top-2 duration-200">
+          <div
+            aria-live="polite"
+            className="mt-4 space-y-3 text-xs animate-in fade-in slide-in-from-top-2 duration-200"
+          >
+            <p className="sr-only">
+              {sorted.length} spaces match. Sorted by{" "}
+              {SORT_TABS.find((t) => t.mode === sortMode)?.label ?? "Best match"}.
+            </p>
             <div>
               <div className="text-white/60 font-semibold uppercase text-[10px] mb-1.5">
                 Vehicle
@@ -460,7 +616,7 @@ function MapPage() {
                     onClick={() => setVehicle(v)}
                     className={`px-3 py-1.5 rounded-full capitalize font-semibold ${vehicle === v ? "bg-primary text-primary-foreground" : "bg-white/10"}`}
                   >
-                    {v}
+                    {v} ({counts.vehicles[v] ?? 0})
                   </button>
                 ))}
               </div>
@@ -474,7 +630,7 @@ function MapPage() {
                     onClick={() => setRate(r)}
                     className={`px-3 py-1.5 rounded-full capitalize font-semibold ${rate === r ? "bg-primary text-primary-foreground" : "bg-white/10"}`}
                   >
-                    {r}
+                    {r} ({counts.rates[r] ?? 0})
                   </button>
                 ))}
               </div>
@@ -499,7 +655,7 @@ function MapPage() {
                       }
                       className={`px-3 py-1.5 rounded-full font-semibold ${on ? "bg-primary text-primary-foreground" : "bg-white/10"}`}
                     >
-                      {SLOT_TYPE_LABELS[k]}
+                      {SLOT_TYPE_LABELS[k]} ({counts.slotTypes[k] ?? 0})
                     </button>
                   );
                 })}
@@ -526,7 +682,7 @@ function MapPage() {
                       className={`flex items-center gap-1 px-3 py-1.5 rounded-full font-semibold ${on ? "bg-primary text-primary-foreground" : "bg-white/10"}`}
                     >
                       <a.icon className="w-3 h-3" />
-                      {a.label}
+                      {a.label} ({counts.amenities[a.key] ?? 0})
                     </button>
                   );
                 })}
@@ -552,6 +708,12 @@ function MapPage() {
         )}
       </div>
 
+      {truncated && (
+        <p role="status" className="bg-muted px-4 py-2 text-xs font-semibold text-muted-foreground">
+          Showing the nearest {SEARCH_RESULT_CAP} — narrow your search
+        </p>
+      )}
+
       {view === "map" ? (
         <div className="flex-1 min-h-[60vh] relative">
           {show3DToggle && (
@@ -575,6 +737,16 @@ function MapPage() {
                 3D
               </button>
             </div>
+          )}
+          {showAreaPill && (
+            <button
+              onClick={searchThisArea}
+              disabled={search.isFetching}
+              className="absolute top-[4.5rem] left-1/2 -translate-x-1/2 z-20 flex min-h-11 items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-bold text-primary-foreground shadow-lg disabled:opacity-60"
+            >
+              <Search className="w-3.5 h-3.5" />
+              {search.isFetching ? "Searching…" : "Search this area"}
+            </button>
           )}
           {open3D && (
             <Suspense fallback={null}>
@@ -602,9 +774,38 @@ function MapPage() {
                 onShowList={() => setView("list")}
                 onSelect={openSlot}
                 onDestinationChange={setDestination}
+                selectedId={selectedSlotId}
+                onPinClick={selectSlot}
+                onViewportChange={handleViewportChange}
               />
             </Suspense>
           </ClientOnly>
+
+          {sorted.length > 0 && (
+            <div className="absolute bottom-3 left-0 right-0 z-10">
+              <div
+                role="list"
+                aria-label="Spaces in view"
+                className="flex gap-2 overflow-x-auto px-3 pb-1 snap-x"
+              >
+                {sorted.map((s) => (
+                  <MapSpotCard
+                    key={s.id}
+                    slot={s}
+                    walk={walkFor(s)}
+                    priceText={stripPrice(s)}
+                    selected={selectedSlotId === s.id}
+                    onSelect={() => selectSlot(s.id)}
+                    onOpen={() => openSlot(s.id)}
+                    registerRef={(el) => {
+                      if (el) cardRefs.current.set(s.id, el);
+                      else cardRefs.current.delete(s.id);
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <div className="px-4 py-4 space-y-3">
@@ -614,18 +815,6 @@ function MapPage() {
               {destination ? `near ${destination.label}` : "near you"}
               {windowActive ? ` · ${openCount} free for your time` : ""}
             </div>
-            <label className="text-xs flex items-center gap-1">
-              <span className="text-muted-foreground">Sort</span>
-              <select
-                value={sortMode}
-                onChange={(e) => setSortMode(e.target.value as SortMode)}
-                className="min-h-11 rounded-lg border border-input bg-background px-2"
-              >
-                <option value="distance">Distance</option>
-                <option value="price">Price low to high</option>
-                <option value="rating">Rating</option>
-              </select>
-            </label>
           </div>
           {win && search.isFetching && (
             <div aria-hidden className="space-y-3">
@@ -645,6 +834,7 @@ function MapPage() {
               key={s.id}
               slot={s}
               anchor={anchor}
+              destinationLabel={destination?.label ?? null}
               favorited={favSet.has(s.id)}
               onFav={() => toggleFav(s.id)}
               onClick={() => openSlot(s.id)}
@@ -662,10 +852,66 @@ function MapPage() {
   );
 }
 
+/** Compact card in the map strip: select (syncs the pin), or open the full listing. */
+function MapSpotCard({
+  slot,
+  walk,
+  priceText,
+  selected,
+  onSelect,
+  onOpen,
+  registerRef,
+}: {
+  slot: Slot;
+  walk: string | null;
+  priceText: string;
+  selected: boolean;
+  onSelect: () => void;
+  onOpen: () => void;
+  registerRef: (el: HTMLDivElement | null) => void;
+}) {
+  return (
+    <div
+      ref={registerRef}
+      role="listitem"
+      className={`w-60 shrink-0 snap-center overflow-hidden rounded-2xl border bg-card ${selected ? "border-primary ring-2 ring-primary" : "border-border"}`}
+    >
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-pressed={selected}
+        className="block w-full text-left"
+      >
+        {slot.photos[0] ? (
+          <img src={slot.photos[0]} alt="" loading="lazy" className="h-24 w-full object-cover" />
+        ) : (
+          <div className="h-24 w-full bg-muted grid place-items-center">
+            <MapPin className="w-6 h-6 text-muted-foreground" />
+          </div>
+        )}
+        <div className="p-2.5">
+          <div className="truncate text-sm font-bold">{slot.name}</div>
+          <div className="truncate text-[11px] text-muted-foreground">{slot.approx_area}</div>
+          {walk && <div className="mt-0.5 text-[11px] font-semibold">{walk}</div>}
+          <div className="mt-1 text-sm font-black">{priceText}</div>
+        </div>
+      </button>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="w-full border-t border-border bg-primary py-2 text-xs font-bold text-primary-foreground"
+      >
+        View details
+      </button>
+    </div>
+  );
+}
+
 function SlotCard({
   demand,
   slot,
   anchor,
+  destinationLabel,
   favorited,
   onFav,
   onClick,
@@ -681,19 +927,22 @@ function SlotCard({
   demand?: DemandLevel;
   slot: Slot;
   anchor: [number, number];
+  destinationLabel?: string | null;
   favorited: boolean;
   onFav: () => void;
   onClick: () => void;
 }) {
-  // Coordinates are approximate until paid, so the distance is rounded.
-  const dist = distanceLabel(haversine(anchor, [slot.lat, slot.lng]));
+  // Coordinates are approximate until paid, so the card shows walk time and keeps the
+  // exact distance internal (it is only used for sorting).
+  const walk = walkTimeLabel(
+    haversineKm({ lat: anchor[0], lng: anchor[1] }, { lat: slot.lat, lng: slot.lng }) * 1000,
+    destinationLabel ?? null,
+  );
   const windowMode = windowResult !== undefined;
-  const full = windowMode ? !windowResult?.available : slot.status === "full";
-  const reasonText = windowMode
-    ? windowResult
-      ? REASON_TEXT[windowResult.reason]
-      : "Not available"
-    : null;
+  // No result for this slot means "not in this area's list", not "unavailable".
+  const unknown = windowMode && windowResult == null;
+  const full = windowMode ? !unknown && !windowResult!.available : slot.status === "full";
+  const reasonText = windowMode ? (windowResult ? REASON_TEXT[windowResult.reason] : null) : null;
   return (
     <div
       className={`relative card-elevated overflow-hidden transition ${full ? "opacity-60" : ""}`}
@@ -730,12 +979,17 @@ function SlotCard({
               FULL
             </div>
           )}
+          {unknown && (
+            <div className="absolute top-2 left-2 px-2.5 py-1 rounded-full bg-foreground/80 text-background text-[10px] font-black tracking-wider">
+              NOT IN THIS AREA'S LIST
+            </div>
+          )}
           {!full && demand && (
             <div className="absolute bottom-2 left-2">
               <DemandBadge level={demand} />
             </div>
           )}
-          {!full && (
+          {!full && !unknown && (
             <div className="absolute top-2 left-2 flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/95 text-[10px] font-bold">
               <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" />
               OPEN
@@ -748,7 +1002,8 @@ function SlotCard({
               <div className="font-black truncate text-[15px]">{slot.name}</div>
               <div className="text-xs text-muted-foreground truncate flex items-center gap-1 mt-0.5">
                 <MapPin className="w-3 h-3" />
-                {slot.approx_area} · {dist} away
+                {slot.approx_area}
+                {walk ? ` · ${walk}` : ""}
               </div>
             </div>
             {slot.rating > 0 && (

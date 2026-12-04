@@ -1,5 +1,24 @@
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
 import { distanceLabel, priceSliderRange } from "../src/lib/google-maps";
+import {
+  COMPARABLE_RADIUS_KM,
+  DEFAULT_SLOT_TYPE,
+  MIN_COMPARABLES,
+  SEARCH_RESULT_CAP,
+  VIEWPORT_TOLERANCE_M,
+  facetCounts,
+  haversineKm,
+  listingQuality,
+  matchesFilters,
+  medianHourly,
+  sortForMap,
+  viewportMoved,
+  walkMinutes,
+  walkTimeLabel,
+  type MapFilters,
+  type Rankable,
+} from "../src/lib/map-helpers";
 
 const slots = [
   { hourly_rate: 25, daily_rate: 200, monthly_rate: 3500 },
@@ -30,5 +49,374 @@ describe("distance label", () => {
     expect(distanceLabel(4.9)).toBe("about 5 km");
     expect(distanceLabel(5)).toBe("about 5 km");
     expect(distanceLabel(12.6)).toBe("about 13 km");
+  });
+});
+
+/* ---------------------------------------------------------------- geography */
+
+describe("viewport tolerance", () => {
+  const chennai = { lat: 13.05, lng: 80.24 };
+
+  it("ignores sub-50 m jitter from the idle event", () => {
+    // ~33 m north.
+    const jitter = { lat: chennai.lat + 0.0003, lng: chennai.lng };
+    expect(haversineKm(chennai, jitter) * 1000).toBeLessThan(VIEWPORT_TOLERANCE_M);
+    expect(viewportMoved(jitter, chennai)).toBe(false);
+  });
+
+  it("offers a new search once the camera moved clearly", () => {
+    // ~111 m north.
+    const panned = { lat: chennai.lat + 0.001, lng: chennai.lng };
+    expect(viewportMoved(panned, chennai)).toBe(true);
+  });
+
+  it("stays quiet before the first search", () => {
+    expect(viewportMoved(chennai, null)).toBe(false);
+    expect(viewportMoved(null, chennai)).toBe(false);
+  });
+
+  it("honours a caller tolerance", () => {
+    const panned = { lat: chennai.lat + 0.001, lng: chennai.lng };
+    expect(viewportMoved(panned, chennai, 500)).toBe(false);
+  });
+});
+
+describe("walk time label", () => {
+  it("ceil at 80 m per minute with a one-minute floor", () => {
+    expect(walkMinutes(0)).toBe(1);
+    expect(walkMinutes(1)).toBe(1);
+    expect(walkMinutes(80)).toBe(1);
+    expect(walkMinutes(81)).toBe(2);
+    expect(walkMinutes(400)).toBe(5);
+    expect(walkMinutes(401)).toBe(6);
+  });
+
+  it("labels with the destination when there is one", () => {
+    expect(walkTimeLabel(320, "Phoenix Mall")).toBe("~4 min walk to Phoenix Mall");
+    expect(walkTimeLabel(320, null)).toBe("~4 min from you");
+    expect(walkTimeLabel(320, "   ")).toBe("~4 min from you");
+  });
+
+  it("has no label for an unknown distance", () => {
+    expect(walkTimeLabel(null, "Phoenix Mall")).toBeNull();
+    expect(walkTimeLabel(undefined)).toBeNull();
+    expect(walkMinutes(Number.NaN)).toBeNull();
+    expect(walkMinutes(-3)).toBeNull();
+  });
+});
+
+/* -------------------------------------------------------------------- sorting */
+
+const rankable = (over: Partial<Rankable>): Rankable => ({
+  available: true,
+  distance: 1,
+  price: 50,
+  rating: 0,
+  ...over,
+});
+
+describe("sort for map", () => {
+  it("puts booked spaces last in every mode", () => {
+    for (const mode of ["best", "price", "distance"] as const) {
+      const sorted = sortForMap(
+        [
+          rankable({ available: false, distance: 0.1, price: 1, rating: 5 }),
+          rankable({ available: true, distance: 9, price: 99, rating: 0 }),
+        ],
+        mode,
+      );
+      expect(sorted[0].available).toBe(true);
+    }
+  });
+
+  it("best match ranks by rating and falls back to distance", () => {
+    const sorted = sortForMap(
+      [
+        rankable({ rating: 4.2, distance: 0.4 }),
+        rankable({ rating: 4.8, distance: 3 }),
+        rankable({ rating: 4.8, distance: 1 }),
+        rankable({ rating: 0, distance: 0.1 }),
+      ],
+      "best",
+    );
+    expect(sorted.map((s) => `${s.rating}@${s.distance}`)).toEqual([
+      "4.8@1",
+      "4.8@3",
+      "4.2@0.4",
+      "0@0.1",
+    ]);
+  });
+
+  it("cheapest ranks by price then distance, ignoring rating", () => {
+    const sorted = sortForMap(
+      [
+        rankable({ price: 90, distance: 0.2, rating: 5 }),
+        rankable({ price: 40, distance: 5, rating: 0 }),
+        rankable({ price: 40, distance: 1, rating: 1 }),
+      ],
+      "price",
+    );
+    expect(sorted.map((s) => `${s.price}@${s.distance}`)).toEqual(["40@1", "40@5", "90@0.2"]);
+  });
+
+  it("closest ranks by distance then price", () => {
+    const sorted = sortForMap(
+      [
+        rankable({ distance: 2, price: 10 }),
+        rankable({ distance: 0.5, price: 80 }),
+        rankable({ distance: 0.5, price: 20 }),
+      ],
+      "distance",
+    );
+    expect(sorted.map((s) => `${s.distance}@${s.price}`)).toEqual(["0.5@20", "0.5@80", "2@10"]);
+  });
+
+  it("keeps unknown distances last instead of treating them as zero", () => {
+    const sorted = sortForMap(
+      [rankable({ distance: null }), rankable({ distance: 4 }), rankable({ distance: 1 })],
+      "distance",
+    );
+    expect(sorted.map((s) => s.distance)).toEqual([1, 4, null]);
+  });
+
+  it("keeps unknown prices last", () => {
+    const sorted = sortForMap([rankable({ price: null }), rankable({ price: 30 })], "price");
+    expect(sorted.map((s) => s.price)).toEqual([30, null]);
+  });
+
+  it("is stable for full ties", () => {
+    const items = [
+      rankable({ rating: 4, distance: 1, price: 10 }),
+      rankable({ rating: 4, distance: 1, price: 10 }),
+      rankable({ rating: 4, distance: 1, price: 10 }),
+    ];
+    expect(sortForMap(items, "best")).toEqual(items);
+  });
+
+  it("does not mutate its input", () => {
+    const input = [rankable({ distance: 2 }), rankable({ distance: 1 })];
+    const copy = [...input];
+    sortForMap(input, "distance");
+    expect(input).toEqual(copy);
+  });
+});
+
+/* -------------------------------------------------------------------- filters */
+
+const filterSlots = [
+  {
+    id: "a",
+    vehicle_type: "car",
+    slot_type: "standard_car",
+    hourly_rate: 30,
+    daily_rate: 300,
+    monthly_rate: 3000,
+    covered: true,
+    cctv: true,
+    disabled_access: false,
+  },
+  {
+    id: "b",
+    vehicle_type: "bike",
+    slot_type: "bike_bay",
+    hourly_rate: 10,
+    daily_rate: 100,
+    monthly_rate: 900,
+    covered: false,
+    cctv: true,
+    disabled_access: false,
+  },
+  {
+    id: "c",
+    vehicle_type: "both",
+    slot_type: null,
+    hourly_rate: 50,
+    daily_rate: 500,
+    monthly_rate: 5000,
+    covered: true,
+    cctv: false,
+    disabled_access: true,
+  },
+];
+
+const filters = (over: Partial<MapFilters> = {}): MapFilters => ({
+  vehicle: "all",
+  rate: "hourly",
+  amenities: [],
+  slotTypes: [],
+  maxPrice: 100,
+  ...over,
+});
+
+const listed = (slot: (typeof filterSlots)[number], rate: "hourly" | "daily" | "monthly") =>
+  Number(slot[`${rate}_rate`]) || null;
+
+describe("map filters", () => {
+  const priceOf = (s: (typeof filterSlots)[number]) => listed(s, "hourly");
+
+  it("treats 'both' as matching car and bike, like before", () => {
+    expect(
+      filterSlots
+        .filter((s) => matchesFilters(s, filters({ vehicle: "car" }), priceOf))
+        .map((s) => s.id),
+    ).toEqual(["a", "c"]);
+    expect(
+      filterSlots
+        .filter((s) => matchesFilters(s, filters({ vehicle: "bike" }), priceOf))
+        .map((s) => s.id),
+    ).toEqual(["b", "c"]);
+  });
+
+  it("defaults a null space type to standard", () => {
+    expect(DEFAULT_SLOT_TYPE).toBe("standard_car");
+    const standard = filterSlots.filter((s) =>
+      matchesFilters(s, filters({ slotTypes: ["standard_car"] }), priceOf),
+    );
+    expect(standard.map((s) => s.id)).toEqual(["a", "c"]);
+  });
+
+  it("requires every selected amenity", () => {
+    expect(
+      filterSlots
+        .filter((s) => matchesFilters(s, filters({ amenities: ["cctv"] }), priceOf))
+        .map((s) => s.id),
+    ).toEqual(["a", "b"]);
+    expect(
+      filterSlots
+        .filter((s) => matchesFilters(s, filters({ amenities: ["cctv", "covered"] }), priceOf))
+        .map((s) => s.id),
+    ).toEqual(["a"]);
+  });
+
+  it("applies the price bound to the price it is given (the pin price)", () => {
+    const windowPrice = () => 500; // a 24h window total, not the hourly rate
+    expect(
+      filterSlots.filter((s) => matchesFilters(s, filters({ maxPrice: 60 }), windowPrice)),
+    ).toEqual([]);
+    expect(
+      filterSlots.filter((s) => matchesFilters(s, filters({ maxPrice: 600 }), windowPrice)),
+    ).toHaveLength(3);
+  });
+
+  it("never hides a slot whose price is unknown", () => {
+    const unknown = () => null;
+    expect(
+      filterSlots.filter((s) => matchesFilters(s, filters({ maxPrice: 1 }), unknown)),
+    ).toHaveLength(3);
+  });
+});
+
+describe("filter facet counts", () => {
+  const priceOf = (s: (typeof filterSlots)[number]) => listed(s, "hourly");
+  const options = {
+    amenityKeys: ["covered", "cctv", "disabled_access"],
+    slotTypeKeys: ["standard_car", "bike_bay"],
+    rateKeys: ["hourly", "daily", "monthly"] as const,
+  };
+
+  it("counts what would match with each option, ignoring its own dimension", () => {
+    const counts = facetCounts(filterSlots, filters(), priceOf, options);
+    expect(counts.amenities).toEqual({ covered: 2, cctv: 2, disabled_access: 1 });
+    expect(counts.slotTypes).toEqual({ standard_car: 2, bike_bay: 1 });
+    expect(counts.vehicles).toEqual({ all: 3, car: 2, bike: 2, both: 1 });
+    expect(counts.rates).toEqual({ hourly: 3, daily: 3, monthly: 3 });
+  });
+
+  it("follows the other active filters", () => {
+    const counts = facetCounts(filterSlots, filters({ vehicle: "car" }), priceOf, options);
+    expect(counts.amenities).toEqual({ covered: 2, cctv: 1, disabled_access: 1 });
+    expect(counts.vehicles).toEqual({ all: 3, car: 2, bike: 2, both: 1 });
+  });
+
+  it("shrinks with the price bound", () => {
+    const counts = facetCounts(filterSlots, filters({ maxPrice: 30 }), priceOf, options);
+    expect(counts.amenities).toEqual({ covered: 1, cctv: 2, disabled_access: 0 });
+    expect(counts.slotTypes).toEqual({ standard_car: 1, bike_bay: 1 });
+  });
+
+  it("counts nothing when a price bound excludes everything", () => {
+    const counts = facetCounts(filterSlots, filters({ maxPrice: 1 }), priceOf, options);
+    expect(Object.values(counts.amenities)).toEqual([0, 0, 0]);
+  });
+});
+
+/* ------------------------------------------------------------ owner demand */
+
+describe("demand medians", () => {
+  it("takes the middle value and rounds it", () => {
+    expect(medianHourly([30, 10, 20])).toBe(20);
+    expect(medianHourly([10, 20, 30, 41])).toBe(25);
+    expect(medianHourly([12.4, 12.6])).toBe(13);
+  });
+
+  it("returns null for no comparable spaces", () => {
+    expect(medianHourly([])).toBeNull();
+    expect(medianHourly([Number.NaN])).toBeNull();
+  });
+
+  it("suppresses results below five comparable spaces", () => {
+    expect(MIN_COMPARABLES).toBe(5);
+    expect(COMPARABLE_RADIUS_KM).toBe(1);
+  });
+});
+
+describe("listing quality", () => {
+  const complete = {
+    photos: ["https://example.test/1.jpg"],
+    accessInstructions: "Gate code 1234",
+    heightLimitCm: 210,
+    reviews: 4,
+    availabilityUpdatedAt: new Date().toISOString(),
+  };
+
+  it("gives a complete listing 100 with no gaps", () => {
+    expect(listingQuality(complete)).toEqual({ score: 100, gaps: [] });
+  });
+
+  it("lists each specific gap with its field", () => {
+    const result = listingQuality({
+      photos: [],
+      accessInstructions: "  ",
+      heightLimitCm: null,
+      reviews: 0,
+      availabilityUpdatedAt: null,
+    });
+    expect(result.score).toBe(0);
+    expect(result.gaps.map((g) => g.field)).toEqual([
+      "photos",
+      "reviews",
+      "access_instructions",
+      "height_limit_cm",
+      "slot_availability",
+    ]);
+    expect(result.gaps.map((g) => g.label)).toContain("No height limit");
+    expect(result.gaps.map((g) => g.label)).toContain("No access instructions");
+  });
+
+  it("flags availability older than 30 days and nothing newer", () => {
+    const now = new Date("2026-06-01T12:00:00Z");
+    const old = new Date(now.getTime() - 31 * 24 * 3600e3).toISOString();
+    const recent = new Date(now.getTime() - 29 * 24 * 3600e3).toISOString();
+    expect(
+      listingQuality({ ...complete, availabilityUpdatedAt: old, now }).gaps.map((g) => g.key),
+    ).toEqual(["availability"]);
+    expect(
+      listingQuality({ ...complete, availabilityUpdatedAt: recent, now }).gaps.map((g) => g.key),
+    ).toEqual([]);
+  });
+
+  it("adds up to a 0-100 score", () => {
+    const result = listingQuality({ ...complete, photos: [], heightLimitCm: null });
+    expect(result.score).toBe(100 - 30 - 15);
+  });
+});
+
+/* ------------------------------------------------------------- drift guard */
+
+describe("server cap mirror", () => {
+  it("matches SEARCH_RESULT_CAP in search.server.ts", () => {
+    const source = readFileSync(new URL("../src/lib/search.server.ts", import.meta.url), "utf8");
+    const match = source.match(/SEARCH_RESULT_CAP\s*=\s*(\d+)/);
+    expect(Number(match?.[1])).toBe(SEARCH_RESULT_CAP);
   });
 });
