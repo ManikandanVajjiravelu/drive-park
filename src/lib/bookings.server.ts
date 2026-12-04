@@ -22,6 +22,8 @@ import {
 } from "@/lib/quote";
 import type { SlotAvailability } from "@/lib/queries";
 import { balancePaise } from "@/lib/payments.server";
+import { scanPassExpiry } from "@/lib/scan-pass";
+import { signScanPass } from "@/lib/scan-pass.server";
 import {
   REFUND_CONFIG,
   cancellationRefundShare,
@@ -277,6 +279,16 @@ export async function createBooking(userId: string, input: CreateBookingInput) {
     throw new BookingError("Could not create booking", 500);
   }
 
+  // Entry pass for the guard page: best effort. A missing signing secret (or a bad end
+  // time) must never block or fail a booking — the driver just gets no QR.
+  let scanToken: string | null = null;
+  try {
+    const passExpiry = scanPassExpiry(end.toISOString());
+    if (passExpiry != null) scanToken = signScanPass(row.id, passExpiry);
+  } catch {
+    scanToken = null;
+  }
+
   if (input.promoCode) {
     const { data: discount, error: promoErr } = await db.rpc("redeem_promo", {
       _code: input.promoCode,
@@ -308,9 +320,10 @@ export async function createBooking(userId: string, input: CreateBookingInput) {
       reservationId: row.id,
       grandTotal: discounted,
       paymentExpiresAt: discounted === 0 ? null : paymentExpiresAt,
+      scanToken,
     };
   }
-  return { reservationId: row.id, grandTotal, paymentExpiresAt };
+  return { reservationId: row.id, grandTotal, paymentExpiresAt, scanToken };
 }
 
 async function ownReservation(userId: string, id: string) {

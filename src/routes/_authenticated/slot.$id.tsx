@@ -43,6 +43,7 @@ import { durationSchema, validate, MESSAGES } from "@/lib/validation";
 import { slotAmenities, POLICY_META } from "@/lib/amenities";
 import { PayNowButton } from "@/components/PayNowButton";
 import { HoldCountdown } from "@/components/HoldCountdown";
+import { scanPassUrl } from "@/lib/scan-pass";
 
 type SlotSearch = { start?: string; length?: number; rate?: "hourly" | "daily" | "monthly" };
 
@@ -90,6 +91,8 @@ function SlotDetail() {
   // here recomputes it, it only mirrors it for display and for disabling Pay.
   const [paymentExpiresAt, setPaymentExpiresAt] = useState<string | null>(null);
   const [holdExpired, setHoldExpired] = useState(false);
+  // Signed entry pass for the guard page; null when the signer is unavailable.
+  const [scanToken, setScanToken] = useState<string | null>(null);
   const createBooking = useServerFn(createBookingFn);
   const [busy, setBusy] = useState(false);
   const map3dEnabled = useMap3DEnabled();
@@ -183,6 +186,10 @@ function SlotDetail() {
     if (previous !== undefined) toast.info("Price lock expired — price refreshed");
   }
   const booked = !!reservationId;
+  // The QR carries the absolute scanner URL, so a guard's camera opens the page directly.
+  const scanQrValue = scanToken
+    ? scanPassUrl(scanToken, typeof window === "undefined" ? "" : window.location.origin)
+    : null;
   const isFull = slot.status === "full";
   const showFullGate = isFullGateActive(slot.status, new Date(startTime), new Date(nowTick));
 
@@ -227,6 +234,7 @@ function SlotDetail() {
       setBookedTotal(data.grandTotal);
       setPaymentExpiresAt(data.paymentExpiresAt ?? null);
       setHoldExpired(false);
+      setScanToken(data.scanToken ?? null);
       qc.invalidateQueries({ queryKey: ["my-reservations"] });
       qc.invalidateQueries({ queryKey: ["slot", id] });
       toast.success("Reserved!");
@@ -256,6 +264,7 @@ function SlotDetail() {
     setBookedTotal(null);
     setPaymentExpiresAt(null);
     setHoldExpired(false);
+    setScanToken(null);
     void refetchPricing();
     qc.invalidateQueries({ queryKey: ["my-reservations"] });
     qc.invalidateQueries({ queryKey: ["slot", id] });
@@ -404,8 +413,17 @@ function SlotDetail() {
               Reservation confirmed
             </div>
             <div className="mt-3 inline-block bg-white p-3 rounded-xl">
-              <QRCodeSVG value={reservationId!} size={160} />
+              {scanQrValue ? (
+                <QRCodeSVG value={scanQrValue} size={160} />
+              ) : (
+                <span className="block max-w-[10rem] p-3 text-xs text-muted-foreground">
+                  Entry pass unavailable — the booking is still confirmed.
+                </span>
+              )}
             </div>
+            <p className="mt-2 text-[11px] text-muted-foreground">
+              Show this QR to security at the gate, or open it later from My Bookings.
+            </p>
             <div className="mt-4 text-left space-y-2">
               <div>
                 <div className="text-xs font-semibold text-muted-foreground uppercase">

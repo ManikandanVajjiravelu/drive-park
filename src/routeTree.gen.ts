@@ -30,6 +30,7 @@ import { Route as AuthenticatedReservationsRouteImport } from './routes/_authent
 import { Route as AuthenticatedSavedRouteImport } from './routes/_authenticated/saved'
 import { Route as AuthenticatedVehiclesRouteImport } from './routes/_authenticated/vehicles'
 import { Route as AuthenticatedWalletRouteImport } from './routes/_authenticated/wallet'
+import { Route as ScanTokenRouteImport } from './routes/scan.$token'
 import { Route as AuthenticatedAdminIndexRouteImport } from './routes/_authenticated/admin/index'
 import { Route as AuthenticatedAdminAnnouncementsRouteImport } from './routes/_authenticated/admin/announcements'
 import { Route as AuthenticatedAdminDisputesRouteImport } from './routes/_authenticated/admin/disputes'
@@ -160,6 +161,11 @@ const AuthenticatedWalletRoute = AuthenticatedWalletRouteImport.update({
   id: '/wallet',
   path: '/wallet',
   getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const ScanTokenRoute = ScanTokenRouteImport.update({
+  id: '/scan/$token',
+  path: '/scan/$token',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const AuthenticatedAdminIndexRoute = AuthenticatedAdminIndexRouteImport.update({
   id: '/',
@@ -316,6 +322,7 @@ export interface FileRoutesByFullPath {
   '/saved': typeof AuthenticatedSavedRoute
   '/vehicles': typeof AuthenticatedVehiclesRoute
   '/wallet': typeof AuthenticatedWalletRoute
+  '/scan/$token': typeof ScanTokenRoute
   '/admin/announcements': typeof AuthenticatedAdminAnnouncementsRoute
   '/admin/disputes': typeof AuthenticatedAdminDisputesRoute
   '/admin/listings': typeof AuthenticatedAdminListingsRoute
@@ -361,6 +368,7 @@ export interface FileRoutesByTo {
   '/saved': typeof AuthenticatedSavedRoute
   '/vehicles': typeof AuthenticatedVehiclesRoute
   '/wallet': typeof AuthenticatedWalletRoute
+  '/scan/$token': typeof ScanTokenRoute
   '/admin/announcements': typeof AuthenticatedAdminAnnouncementsRoute
   '/admin/disputes': typeof AuthenticatedAdminDisputesRoute
   '/admin/listings': typeof AuthenticatedAdminListingsRoute
@@ -409,6 +417,7 @@ export interface FileRoutesById {
   '/_authenticated/saved': typeof AuthenticatedSavedRoute
   '/_authenticated/vehicles': typeof AuthenticatedVehiclesRoute
   '/_authenticated/wallet': typeof AuthenticatedWalletRoute
+  '/scan/$token': typeof ScanTokenRoute
   '/_authenticated/admin/announcements': typeof AuthenticatedAdminAnnouncementsRoute
   '/_authenticated/admin/disputes': typeof AuthenticatedAdminDisputesRoute
   '/_authenticated/admin/listings': typeof AuthenticatedAdminListingsRoute
@@ -457,6 +466,7 @@ export interface FileRouteTypes {
     | '/saved'
     | '/vehicles'
     | '/wallet'
+    | '/scan/$token'
     | '/admin/announcements'
     | '/admin/disputes'
     | '/admin/listings'
@@ -502,6 +512,7 @@ export interface FileRouteTypes {
     | '/saved'
     | '/vehicles'
     | '/wallet'
+    | '/scan/$token'
     | '/admin/announcements'
     | '/admin/disputes'
     | '/admin/listings'
@@ -549,6 +560,7 @@ export interface FileRouteTypes {
     | '/_authenticated/saved'
     | '/_authenticated/vehicles'
     | '/_authenticated/wallet'
+    | '/scan/$token'
     | '/_authenticated/admin/announcements'
     | '/_authenticated/admin/disputes'
     | '/_authenticated/admin/listings'
@@ -582,6 +594,7 @@ export interface RootRouteChildren {
   PrivacyRoute: typeof PrivacyRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   TermsRoute: typeof TermsRoute
+  ScanTokenRoute: typeof ScanTokenRoute
   ApiPublicHealthRoute: typeof ApiPublicHealthRoute
   ApiPublicRazorpayWebhookRoute: typeof ApiPublicRazorpayWebhookRoute
   ApiPublicCronPaymentsRoute: typeof ApiPublicCronPaymentsRoute
@@ -743,6 +756,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/wallet'
       preLoaderRoute: typeof AuthenticatedWalletRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/scan/$token': {
+      id: '/scan/$token'
+      path: '/scan/$token'
+      fullPath: '/scan/$token'
+      preLoaderRoute: typeof ScanTokenRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_authenticated/admin/': {
       id: '/_authenticated/admin/'
@@ -1000,6 +1020,7 @@ const rootRouteChildren: RootRouteChildren = {
   PrivacyRoute: PrivacyRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   TermsRoute: TermsRoute,
+  ScanTokenRoute: ScanTokenRoute,
   ApiPublicHealthRoute: ApiPublicHealthRoute,
   ApiPublicRazorpayWebhookRoute: ApiPublicRazorpayWebhookRoute,
   ApiPublicCronPaymentsRoute: ApiPublicCronPaymentsRoute,
@@ -1026,3 +1047,4 @@ declare module '@tanstack/react-start' {
     config: Awaited<ReturnType<typeof startInstance.getOptions>>
   }
 }
+

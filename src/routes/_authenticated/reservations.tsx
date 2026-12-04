@@ -31,6 +31,7 @@ import { PayNowButton } from "@/components/PayNowButton";
 import { BookAgainButton } from "@/components/BookAgainButton";
 import { ArrivalActions } from "@/components/ArrivalActions";
 import { SlideToConfirm } from "@/components/SlideToConfirm";
+import { EntryPassButton } from "@/components/EntryPassButton";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Reservation, Slot } from "@/lib/queries";
 
@@ -345,6 +346,12 @@ function ActiveCard({
       <div className="mt-3">
         <ArrivalActions reservation={r} />
       </div>
+      <div className="mt-2">
+        <EntryPassButton
+          reservationId={r.id}
+          className="flex min-h-11 w-full items-center justify-center gap-1 rounded-xl border border-primary text-xs font-semibold text-primary"
+        />
+      </div>
       <div className="mt-3 grid grid-cols-3 gap-2">
         <HostCall ownerId={slot.owner_id} />
         <Link
@@ -571,6 +578,12 @@ function UpcomingCard({
       </div>
       <div className="mt-3">
         <ArrivalActions reservation={r} showAccessInstructions />
+      </div>
+      <div className="mt-2">
+        <EntryPassButton
+          reservationId={r.id}
+          className="flex min-h-11 w-full items-center justify-center gap-1 rounded-xl border border-primary text-xs font-semibold text-primary"
+        />
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <Link
