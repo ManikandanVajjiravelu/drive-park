@@ -238,6 +238,10 @@ export async function createBooking(userId: string, input: CreateBookingInput) {
   if (input.expectedTotal != null && Math.abs(grandTotal - input.expectedTotal) > 1)
     throw new PriceChangedError(grandTotal);
   const status = start.getTime() <= Date.now() ? "active" : "upcoming";
+  // The single source of truth for the checkout countdown: written once here, read back
+  // by the client. A free booking (grandTotal 0) has nothing to hold.
+  const paymentExpiresAt =
+    grandTotal > 0 ? new Date(Date.now() + PAYMENT_HOLD_MS).toISOString() : null;
 
   const { data: row, error } = await db
     .from("reservations")
@@ -258,8 +262,7 @@ export async function createBooking(userId: string, input: CreateBookingInput) {
       price_breakdown: breakdown ? JSON.parse(JSON.stringify(breakdown)) : null,
       vehicle_id: input.vehicleId ?? null,
       vehicle_plate: vehiclePlate,
-      payment_expires_at:
-        grandTotal > 0 ? new Date(Date.now() + PAYMENT_HOLD_MS).toISOString() : null,
+      payment_expires_at: paymentExpiresAt,
     })
     .select("id")
     .single();
@@ -301,9 +304,13 @@ export async function createBooking(userId: string, input: CreateBookingInput) {
         ...(discounted === 0 ? { payment_expires_at: null } : {}),
       })
       .eq("id", row.id);
-    return { reservationId: row.id, grandTotal: discounted };
+    return {
+      reservationId: row.id,
+      grandTotal: discounted,
+      paymentExpiresAt: discounted === 0 ? null : paymentExpiresAt,
+    };
   }
-  return { reservationId: row.id, grandTotal };
+  return { reservationId: row.id, grandTotal, paymentExpiresAt };
 }
 
 async function ownReservation(userId: string, id: string) {

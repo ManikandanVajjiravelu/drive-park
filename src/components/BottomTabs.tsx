@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Map, Calendar, User, LayoutGrid, ClipboardList } from "lucide-react";
+import { Map, Calendar, User, LayoutGrid, ClipboardList, BarChart3 } from "lucide-react";
 import type { Profile } from "@/lib/queries";
 
 export function BottomTabs({ role }: { role: Profile["role"] }) {
@@ -13,6 +13,7 @@ export function BottomTabs({ role }: { role: Profile["role"] }) {
       : [
           { to: "/my-slots", icon: LayoutGrid, label: "My Slots" },
           { to: "/bookings", icon: ClipboardList, label: "Bookings" },
+          { to: "/demand", icon: BarChart3, label: "Demand" },
           { to: "/profile", icon: User, label: "Profile" },
         ];
 

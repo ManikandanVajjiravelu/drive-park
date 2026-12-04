@@ -60,3 +60,62 @@ test.describe("time-window search", () => {
     if (await reasons.count()) await expect(reasons.first()).toBeVisible();
   });
 });
+
+test.describe("map search and listing improvements", () => {
+  test.skip(!EMAIL || !PASSWORD, "E2E_USER_EMAIL / E2E_USER_PASSWORD not set");
+
+  test("sort tabs reorder the list and keep the active window", async ({ page }) => {
+    await page.route(/maps\.googleapis\.com/, (r) => r.abort());
+    await signIn(page);
+    await page.goto("/map");
+    await page.getByRole("button", { name: "List" }).click();
+    await page.getByLabel(/When\? Arrive/).fill("2030-01-15T11:00");
+    await page.getByLabel(/Length/).fill("2");
+    await page.getByRole("button", { name: "Search" }).click();
+    await expect(page.getByText(/free for your time/)).toBeVisible({ timeout: 15_000 });
+
+    await expect(page.getByRole("button", { name: "Best match" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await page.getByRole("button", { name: "Cheapest" }).click();
+    await expect(page.getByRole("button", { name: "Cheapest" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    // Sorting is presentation only: the window results survive it (no refetch, no reset).
+    await expect(page.getByText(/free for your time/)).toBeVisible();
+    await expect(page.getByText(/₹\d+\s*total/).first()).toBeVisible();
+  });
+
+  test("filter labels carry live counts", async ({ page }) => {
+    await page.route(/maps\.googleapis\.com/, (r) => r.abort());
+    await signIn(page);
+    await page.goto("/map");
+    await page.getByRole("button", { name: /^Filter/ }).click();
+    await expect(page.getByRole("button", { name: /^CCTV \(\d+\)$/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Covered \(\d+\)$/ })).toBeVisible();
+    // The count region is announced politely, not assertively.
+    await expect(page.locator('[aria-live="polite"]').first()).toBeVisible();
+  });
+
+  test("demand is host-only and identity-free", async ({ page }) => {
+    await page.route(/maps\.googleapis\.com/, (r) => r.abort());
+    await signIn(page);
+    await page.goto("/demand");
+    const demandHeading = page.getByRole("heading", { name: "Demand" });
+    const mapHeading = page.getByRole("heading", { name: "Find parking" });
+    await expect(demandHeading.or(mapHeading)).toBeVisible({ timeout: 15_000 });
+
+    if (await demandHeading.isVisible()) {
+      // A host sees the aggregate view: score, median (or the suppression copy), no peers.
+      await expect(page.getByText(/No other host's space/)).toBeVisible();
+      await expect(page.getByText(/score \/100/).first()).toBeVisible();
+      await expect(page.getByText(/Median hidden|Nearby median/).first()).toBeVisible();
+    } else {
+      // A driver is redirected away by the route itself, and never sees the tab.
+      await expect(page).toHaveURL(/\/map$/);
+      await expect(page.getByRole("link", { name: "Demand" })).toHaveCount(0);
+    }
+  });
+});

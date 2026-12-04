@@ -134,6 +134,13 @@
       "when": 1791770000000,
       "tag": "0018_extension_settlement_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1791780000000,
+      "tag": "0019_slot_availability_updated_at",
+      "breakpoints": true
     }
   ]
 }

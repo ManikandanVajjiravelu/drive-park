@@ -804,6 +804,7 @@ export type Database = {
           id: string
           open_time: string
           slot_id: string
+          updated_at: string
           weekday: number
         }
         Insert: {
@@ -813,6 +814,7 @@ export type Database = {
           id?: string
           open_time?: string
           slot_id: string
+          updated_at?: string
           weekday: number
         }
         Update: {
@@ -822,6 +824,7 @@ export type Database = {
           id?: string
           open_time?: string
           slot_id?: string
+          updated_at?: string
           weekday?: number
         }
         Relationships: [

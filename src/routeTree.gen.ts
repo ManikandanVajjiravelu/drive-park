@@ -18,6 +18,7 @@ import { Route as TermsRouteImport } from './routes/terms'
 import { Route as AuthenticatedAddSlotRouteImport } from './routes/_authenticated/add-slot'
 import { Route as AuthenticatedAdminRouteRouteImport } from './routes/_authenticated/admin/route'
 import { Route as AuthenticatedBookingsRouteImport } from './routes/_authenticated/bookings'
+import { Route as AuthenticatedDemandRouteImport } from './routes/_authenticated/demand'
 import { Route as AuthenticatedEarningsRouteImport } from './routes/_authenticated/earnings'
 import { Route as AuthenticatedHelpRouteImport } from './routes/_authenticated/help'
 import { Route as AuthenticatedHomeRouteImport } from './routes/_authenticated/home'
@@ -96,6 +97,11 @@ const AuthenticatedAdminRouteRoute = AuthenticatedAdminRouteRouteImport.update({
 const AuthenticatedBookingsRoute = AuthenticatedBookingsRouteImport.update({
   id: '/bookings',
   path: '/bookings',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedDemandRoute = AuthenticatedDemandRouteImport.update({
+  id: '/demand',
+  path: '/demand',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedEarningsRoute = AuthenticatedEarningsRouteImport.update({
@@ -298,6 +304,7 @@ export interface FileRoutesByFullPath {
   '/admin': typeof AuthenticatedAdminRouteRouteWithChildren
   '/add-slot': typeof AuthenticatedAddSlotRoute
   '/bookings': typeof AuthenticatedBookingsRoute
+  '/demand': typeof AuthenticatedDemandRoute
   '/earnings': typeof AuthenticatedEarningsRoute
   '/help': typeof AuthenticatedHelpRoute
   '/home': typeof AuthenticatedHomeRoute
@@ -342,6 +349,7 @@ export interface FileRoutesByTo {
   '/terms': typeof TermsRoute
   '/add-slot': typeof AuthenticatedAddSlotRoute
   '/bookings': typeof AuthenticatedBookingsRoute
+  '/demand': typeof AuthenticatedDemandRoute
   '/earnings': typeof AuthenticatedEarningsRoute
   '/help': typeof AuthenticatedHelpRoute
   '/home': typeof AuthenticatedHomeRoute
@@ -389,6 +397,7 @@ export interface FileRoutesById {
   '/_authenticated/admin': typeof AuthenticatedAdminRouteRouteWithChildren
   '/_authenticated/add-slot': typeof AuthenticatedAddSlotRoute
   '/_authenticated/bookings': typeof AuthenticatedBookingsRoute
+  '/_authenticated/demand': typeof AuthenticatedDemandRoute
   '/_authenticated/earnings': typeof AuthenticatedEarningsRoute
   '/_authenticated/help': typeof AuthenticatedHelpRoute
   '/_authenticated/home': typeof AuthenticatedHomeRoute
@@ -436,6 +445,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/add-slot'
     | '/bookings'
+    | '/demand'
     | '/earnings'
     | '/help'
     | '/home'
@@ -480,6 +490,7 @@ export interface FileRouteTypes {
     | '/terms'
     | '/add-slot'
     | '/bookings'
+    | '/demand'
     | '/earnings'
     | '/help'
     | '/home'
@@ -526,6 +537,7 @@ export interface FileRouteTypes {
     | '/_authenticated/admin'
     | '/_authenticated/add-slot'
     | '/_authenticated/bookings'
+    | '/_authenticated/demand'
     | '/_authenticated/earnings'
     | '/_authenticated/help'
     | '/_authenticated/home'
@@ -646,6 +658,13 @@ declare module '@tanstack/react-router' {
       path: '/bookings'
       fullPath: '/bookings'
       preLoaderRoute: typeof AuthenticatedBookingsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/demand': {
+      id: '/_authenticated/demand'
+      path: '/demand'
+      fullPath: '/demand'
+      preLoaderRoute: typeof AuthenticatedDemandRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/earnings': {
@@ -930,6 +949,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedAdminRouteRoute: typeof AuthenticatedAdminRouteRouteWithChildren
   AuthenticatedAddSlotRoute: typeof AuthenticatedAddSlotRoute
   AuthenticatedBookingsRoute: typeof AuthenticatedBookingsRoute
+  AuthenticatedDemandRoute: typeof AuthenticatedDemandRoute
   AuthenticatedEarningsRoute: typeof AuthenticatedEarningsRoute
   AuthenticatedHelpRoute: typeof AuthenticatedHelpRoute
   AuthenticatedHomeRoute: typeof AuthenticatedHomeRoute
@@ -951,6 +971,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAdminRouteRoute: AuthenticatedAdminRouteRouteWithChildren,
   AuthenticatedAddSlotRoute: AuthenticatedAddSlotRoute,
   AuthenticatedBookingsRoute: AuthenticatedBookingsRoute,
+  AuthenticatedDemandRoute: AuthenticatedDemandRoute,
   AuthenticatedEarningsRoute: AuthenticatedEarningsRoute,
   AuthenticatedHelpRoute: AuthenticatedHelpRoute,
   AuthenticatedHomeRoute: AuthenticatedHomeRoute,

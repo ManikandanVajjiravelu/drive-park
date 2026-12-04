@@ -13,6 +13,11 @@ import { useTheme } from "next-themes";
 import { Search, AlertTriangle } from "lucide-react";
 import { locationSchema, validate } from "@/lib/validation";
 
+/** Camera moves we make ourselves (initial center, destination select, pin focus). */
+const PROGRAMMATIC_MOVE_MS = 600;
+
+export type MapViewport = { lat: number; lng: number };
+
 export default function SlotMap({
   slots,
   center,
@@ -21,6 +26,9 @@ export default function SlotMap({
   rate = "hourly",
   onShowList,
   windowPrices,
+  selectedId,
+  onViewportChange,
+  onPinClick,
 }: {
   slots: Slot[];
   center: [number, number];
@@ -30,7 +38,15 @@ export default function SlotMap({
   rate?: RateKind;
   onShowList?: () => void;
   /** Active time window: total for the window per slot (replaces the listed rate on pins). */
-  windowPrices?: Map<string, { total: number; available: boolean; reasonText: string | null }>;
+  windowPrices?: Map<
+    string,
+    { total: number | null; available: boolean | null; reasonText: string | null }
+  >;
+  /** Pin selection, shared with the card strip so pin and card stay in sync. */
+  selectedId?: string | null;
+  /** Where the camera settled. Reporting only — this never triggers a search. */
+  onViewportChange?: (viewport: MapViewport) => void;
+  onPinClick?: (id: string) => void;
 }) {
   const mapEl = useRef<HTMLDivElement>(null);
   const searchEl = useRef<HTMLInputElement>(null);
@@ -45,6 +61,20 @@ export default function SlotMap({
   // Latest requested center, applied whenever the map becomes ready.
   const centerRef = useRef(center);
   centerRef.current = center;
+  // Callbacks live in refs so the map and its listeners are created exactly once.
+  const onViewportChangeRef = useRef(onViewportChange);
+  onViewportChangeRef.current = onViewportChange;
+  const onPinClickRef = useRef(onPinClick);
+  onPinClickRef.current = onPinClick;
+  /**
+   * Idle fires for our own camera moves too. Anything inside this window is therefore
+   * ignored, so a destination select (or focusing a pin) never looks like the driver
+   * panning and never offers "search this area".
+   */
+  const suppressIdleUntil = useRef(0);
+  const markProgrammaticMove = () => {
+    suppressIdleUntil.current = Date.now() + PROGRAMMATIC_MOVE_MS;
+  };
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
 
@@ -57,6 +87,7 @@ export default function SlotMap({
       .then((g) => {
         if (cancelled || !mapEl.current) return;
         const c = centerRef.current;
+        markProgrammaticMove();
         mapRef.current = new g.maps.Map(mapEl.current, {
           center: { lat: c[0], lng: c[1] },
           zoom: 14,
@@ -68,6 +99,16 @@ export default function SlotMap({
         });
         infoRef.current = new g.maps.InfoWindow();
 
+        // Viewport reporting only. The search function is never called from here: the
+        // driver's single request comes from the "search this area" pill in map.tsx,
+        // which is also where the 400 ms pill debounce and the rate limit live.
+        mapRef.current.addListener("idle", () => {
+          if (Date.now() < suppressIdleUntil.current) return;
+          const at = mapRef.current?.getCenter();
+          if (!at) return;
+          onViewportChangeRef.current?.({ lat: at.lat(), lng: at.lng() });
+        });
+
         if (searchEl.current && g.maps.places?.Autocomplete) {
           const ac = new g.maps.places.Autocomplete(searchEl.current, {
             fields: ["geometry", "name", "formatted_address"],
@@ -78,6 +119,8 @@ export default function SlotMap({
             const p = ac.getPlace();
             const loc = p.geometry?.location;
             if (!loc) return;
+            // A typed destination moves the camera on purpose: suppress the idle echo.
+            markProgrammaticMove();
             if (p.geometry?.viewport) mapRef.current!.fitBounds(p.geometry.viewport);
             else {
               mapRef.current!.setCenter(loc);
@@ -125,6 +168,7 @@ export default function SlotMap({
 
   useEffect(() => {
     if (!ready || !mapRef.current) return;
+    markProgrammaticMove();
     mapRef.current.setCenter({ lat: center[0], lng: center[1] });
   }, [center[0], center[1], ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -141,18 +185,23 @@ export default function SlotMap({
       const listed = Number((s as unknown as Record<string, number>)[`${rate}_rate`]) || 0;
       const w = windowPrices?.get(s.id);
       const unit = rate === "hourly" ? "hour" : rate === "daily" ? "day" : "month";
-      const priceText = w ? `₹${w.total}` : `₹${listed}`;
-      const unavailable = w ? !w.available : isFull;
-      const color = w ? (w.available ? "#1FA35A" : "#8A8496") : isFull ? "#E85D3D" : "#1FA35A";
+      const isSelected = s.id === selectedId;
+      // A slot the search did not return has no window total and no verdict: keep showing
+      // its listed rate as an unknown, never as "unavailable".
+      const known = w != null && w.total != null;
+      const priceText = known ? `₹${w!.total}` : `₹${listed}`;
+      const unavailable = known ? w!.available === false : isFull;
+      const color = known ? (w!.available ? "#1FA35A" : "#8A8496") : isFull ? "#E85D3D" : "#1FA35A";
       const pin = pricePinIcon(color, priceText, isDark ? "#F0ECF8" : "#241F3D");
       const icon = {
         url: pin.url,
-        scaledSize: new g.maps.Size(pin.width, 38),
-        anchor: new g.maps.Point(pin.width / 2, 36),
+        // The selected pin is drawn slightly larger so the card/pin link is visible.
+        scaledSize: new g.maps.Size(pin.width, isSelected ? 46 : 38),
+        anchor: new g.maps.Point(pin.width / 2, isSelected ? 44 : 36),
       };
-      const title = w
-        ? `${s.name} · ${priceText} total for your time · ${w.available ? "Available" : (w.reasonText ?? "Not available")}`
-        : `${s.name} · listed rate ${priceText} per ${unit} · ${isFull ? "Full" : "Open"}`;
+      const title = known
+        ? `${s.name} · ${priceText} total for your time · ${w!.available ? "Available" : (w!.reasonText ?? "Not available")}`
+        : `${s.name} · listed rate ${priceText} per ${unit} · ${isFull ? "Full" : "Open"}${windowPrices ? " · not in this area's results" : ""}`;
       let m = existing.get(s.id);
       if (!m) {
         m = new g.maps.Marker({
@@ -163,6 +212,7 @@ export default function SlotMap({
           title,
         });
         m.addListener("click", () => {
+          onPinClickRef.current?.(s.id);
           const ink = isDark ? "#F0ECF8" : "#2A2438";
           const sub = isDark ? "#a9a1c0" : "#6b6478";
           infoRef.current?.setContent(
@@ -187,6 +237,9 @@ export default function SlotMap({
         m.setOpacity(unavailable ? 0.55 : 1);
         m.setTitle(title);
       }
+      // Selected pin draws above the others; everything else keeps Google's default order.
+      if (isSelected) m.setZIndex(1000);
+      else m.setZIndex(undefined);
     });
 
     existing.forEach((m, id) => {
@@ -195,7 +248,19 @@ export default function SlotMap({
         existing.delete(id);
       }
     });
-  }, [slots, ready, onSelect, isDark, rate, windowPrices]);
+  }, [slots, ready, onSelect, isDark, rate, windowPrices, selectedId]);
+
+  // Focusing a card must not move the map unless its pin is actually off-screen.
+  useEffect(() => {
+    if (!ready || !mapRef.current || !selectedId) return;
+    const position = markersRef.current.get(selectedId)?.getPosition();
+    if (!position) return;
+    const bounds = mapRef.current.getBounds();
+    if (bounds && !bounds.contains(position)) {
+      markProgrammaticMove();
+      mapRef.current.panTo(position);
+    }
+  }, [selectedId, ready]);
 
   return (
     <div className="relative w-full h-full min-h-[60vh]">

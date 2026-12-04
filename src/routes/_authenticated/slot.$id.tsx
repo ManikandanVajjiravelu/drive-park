@@ -42,6 +42,7 @@ import { PriceBreakdownCard, DemandBadge } from "@/components/PriceBreakdownCard
 import { durationSchema, validate, MESSAGES } from "@/lib/validation";
 import { slotAmenities, POLICY_META } from "@/lib/amenities";
 import { PayNowButton } from "@/components/PayNowButton";
+import { HoldCountdown } from "@/components/HoldCountdown";
 
 type SlotSearch = { start?: string; length?: number; rate?: "hourly" | "daily" | "monthly" };
 
@@ -85,6 +86,10 @@ function SlotDetail() {
   });
   const [reservationId, setReservationId] = useState<string | null>(null);
   const [bookedTotal, setBookedTotal] = useState<number | null>(null);
+  // Hold clock state. The expiry itself comes from the server (createBooking); nothing
+  // here recomputes it, it only mirrors it for display and for disabling Pay.
+  const [paymentExpiresAt, setPaymentExpiresAt] = useState<string | null>(null);
+  const [holdExpired, setHoldExpired] = useState(false);
   const createBooking = useServerFn(createBookingFn);
   const [busy, setBusy] = useState(false);
   const map3dEnabled = useMap3DEnabled();
@@ -220,6 +225,8 @@ function SlotDetail() {
       });
       setReservationId(data.reservationId);
       setBookedTotal(data.grandTotal);
+      setPaymentExpiresAt(data.paymentExpiresAt ?? null);
+      setHoldExpired(false);
       qc.invalidateQueries({ queryKey: ["my-reservations"] });
       qc.invalidateQueries({ queryKey: ["slot", id] });
       toast.success("Reserved!");
@@ -237,6 +244,21 @@ function SlotDetail() {
     } finally {
       setBusy(false);
     }
+  }
+
+  /**
+   * The hold ran out: the reservation is no longer guaranteed. Drop the local confirmation
+   * so the driver is back on a freshly quoted form; the expired unpaid row is cleared by
+   * expire_unpaid_reservations() on the next booking attempt (no cron, per AGENTS.md).
+   */
+  function restartBooking() {
+    setReservationId(null);
+    setBookedTotal(null);
+    setPaymentExpiresAt(null);
+    setHoldExpired(false);
+    void refetchPricing();
+    qc.invalidateQueries({ queryKey: ["my-reservations"] });
+    qc.invalidateQueries({ queryKey: ["slot", id] });
   }
 
   async function notifyMe() {
@@ -431,11 +453,42 @@ function SlotDetail() {
                 Message
               </Link>
             </div>
-            <PayNowButton
-              reservationId={reservationId!}
-              amount={bookedTotal ?? breakdown?.grandTotal ?? total}
-              slotName={slot.name}
-            />
+            {holdExpired ? (
+              <div
+                role="status"
+                className="mt-2 rounded-xl border-2 border-destructive/40 bg-background p-3 text-left"
+              >
+                <button
+                  type="button"
+                  disabled
+                  aria-disabled="true"
+                  className="w-full cursor-not-allowed rounded-xl bg-muted py-3 font-bold text-muted-foreground"
+                >
+                  Hold expired
+                </button>
+                <p className="mt-1.5 text-xs text-muted-foreground">
+                  The 15-minute price hold ended, so this space is no longer guaranteed. Re-check
+                  availability to book again at the current price.
+                </p>
+                <button
+                  type="button"
+                  onClick={restartBooking}
+                  className="mt-2 w-full rounded-xl bg-primary py-3 font-bold text-primary-foreground"
+                >
+                  Re-check availability
+                </button>
+              </div>
+            ) : (
+              <>
+                <HoldCountdown expiresAt={paymentExpiresAt} onExpire={() => setHoldExpired(true)} />
+                <PayNowButton
+                  reservationId={reservationId!}
+                  amount={bookedTotal ?? breakdown?.grandTotal ?? total}
+                  slotName={slot.name}
+                  onPaid={() => setPaymentExpiresAt(null)}
+                />
+              </>
+            )}
 
             {slot.full_address && (
               <a

@@ -1,0 +1,349 @@
+/**
+ * Pure helpers for the map screen and the owner demand view.
+ *
+ * Nothing here touches React, the DOM, Supabase or Google Maps, so every helper is
+ * unit-tested in tests/map-helpers.test.ts. Booking, pricing and availability rules stay
+ * in src/lib/quote.ts / src/lib/pricing.ts — this module only ranks, filters and labels
+ * what the server already returned.
+ */
+/* ------------------------------------------------------------------ geography */
+
+export type LatLng = { lat: number; lng: number };
+
+/** Great-circle distance in km. */
+export function haversineKm(a: LatLng, b: LatLng): number {
+  const R = 6371;
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+  const s =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
+}
+
+/** Same distance in metres, the unit the walk-time label and viewport tolerance use. */
+export function distanceMetres(a: LatLng, b: LatLng): number {
+  return haversineKm(a, b) * 1000;
+}
+
+/**
+ * Panning by less than this must not offer a new search: idle fires on every small
+ * camera settle and 50 m is roughly one zoom-14 screen nudge.
+ */
+export const VIEWPORT_TOLERANCE_M = 50;
+
+/**
+ * True when the camera moved far enough from the area that was last searched that a
+ * "search this area" offer makes sense. No last search (or no viewport yet) → false, so
+ * the offer only appears after the driver has actually searched an area.
+ */
+export function viewportMoved(
+  next: LatLng | null | undefined,
+  last: LatLng | null | undefined,
+  toleranceM = VIEWPORT_TOLERANCE_M,
+): boolean {
+  if (!next || !last) return false;
+  return distanceMetres(next, last) > toleranceM;
+}
+
+/** The driver's walking speed used for the "~4 min walk" label. */
+export const WALK_METRES_PER_MINUTE = 80;
+
+/** Ceiling minutes for a distance; null distance has no label. Never below one minute. */
+export function walkMinutes(metres: number | null | undefined): number | null {
+  if (metres == null || !Number.isFinite(metres) || metres < 0) return null;
+  return Math.max(1, Math.ceil(metres / WALK_METRES_PER_MINUTE));
+}
+
+/**
+ * "~4 min walk to <destination>", or "~4 min from you" when no destination is typed.
+ * Distances stay internal: the list is sorted by them, the driver reads minutes.
+ */
+export function walkTimeLabel(
+  metres: number | null | undefined,
+  destination?: string | null,
+): string | null {
+  const minutes = walkMinutes(metres);
+  if (minutes == null) return null;
+  const to = destination?.trim();
+  return to ? `~${minutes} min walk to ${to}` : `~${minutes} min from you`;
+}
+
+/* ------------------------------------------------------------------ sorting */
+
+export type MapSortMode = "best" | "price" | "distance";
+
+export type Rankable = {
+  available: boolean;
+  /** km from the anchor, or null when the position is unknown. */
+  distance: number | null;
+  /** The price shown on the pin: window total, or the listed rate. */
+  price: number | null;
+  rating: number;
+};
+
+/** Unknown numbers sort last, never as zero. */
+function num(value: number | null): number {
+  return value == null || !Number.isFinite(value) ? Number.POSITIVE_INFINITY : value;
+}
+
+/**
+ * Available first (booked spaces never outrank free ones), then the chosen order:
+ * best = rating, then distance; cheapest = price, then distance; closest = distance.
+ * Rating ties fall back to distance, and every remaining tie keeps the input order.
+ */
+export function compareRankable(a: Rankable, b: Rankable, mode: MapSortMode): number {
+  if (a.available !== b.available) return a.available ? -1 : 1;
+  if (mode === "best") {
+    return b.rating - a.rating || num(a.distance) - num(b.distance) || num(a.price) - num(b.price);
+  }
+  if (mode === "price") {
+    return num(a.price) - num(b.price) || num(a.distance) - num(b.distance) || b.rating - a.rating;
+  }
+  return num(a.distance) - num(b.distance) || num(a.price) - num(b.price) || b.rating - a.rating;
+}
+
+/** Stable sort: equal items keep their incoming order. */
+export function sortForMap<T extends Rankable>(items: readonly T[], mode: MapSortMode): T[] {
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => compareRankable(a.item, b.item, mode) || a.index - b.index)
+    .map(({ item }) => item);
+}
+
+/* ------------------------------------------------------------------ filters */
+
+export type VehicleFilter = "all" | "car" | "bike" | "both";
+export type RateFilter = "hourly" | "daily" | "monthly";
+
+export type FilterableSlot = {
+  vehicle_type: string;
+  slot_type?: string | null;
+  hourly_rate?: number;
+  daily_rate?: number;
+  monthly_rate?: number;
+};
+
+export type MapFilters = {
+  vehicle: VehicleFilter;
+  rate: RateFilter;
+  /** Amenity column names that must all be true ("covered", "cctv", …). */
+  amenities: readonly string[];
+  /** Space-type keys; empty means every type. */
+  slotTypes: readonly string[];
+  /** The price bound, applied to the price shown on the pin. */
+  maxPrice: number;
+};
+
+/** Dimensions that have their own toggle group and can be counted independently. */
+export type FacetDim = "vehicle" | "slotTypes" | "amenities";
+
+/** Space types default to standard when the column is null (same rule as the map). */
+export const DEFAULT_SLOT_TYPE = "standard_car";
+
+const amenityOn = (slot: FilterableSlot, key: string) =>
+  Boolean((slot as unknown as Record<string, unknown>)[key]);
+
+/**
+ * The one filtering rule for the map: vehicle, the price shown on the pin, space type and
+ * amenities. `skip` omits one dimension so the same rule can count "how many would match
+ * if I toggled this on". A null price (a slot the search did not return) is never hidden
+ * by the price bound — an unknown price is not an expensive price.
+ */
+export function matchesFilters<T extends FilterableSlot>(
+  slot: T,
+  filters: MapFilters,
+  priceOf: (slot: T) => number | null,
+  skip?: FacetDim,
+): boolean {
+  if (
+    skip !== "vehicle" &&
+    filters.vehicle !== "all" &&
+    slot.vehicle_type !== filters.vehicle &&
+    slot.vehicle_type !== "both"
+  )
+    return false;
+  const price = priceOf(slot);
+  if (price != null && price > filters.maxPrice) return false;
+  if (
+    skip !== "slotTypes" &&
+    filters.slotTypes.length > 0 &&
+    !filters.slotTypes.includes(slot.slot_type ?? DEFAULT_SLOT_TYPE)
+  )
+    return false;
+  if (skip !== "amenities") {
+    for (const key of filters.amenities) if (!amenityOn(slot, key)) return false;
+  }
+  return true;
+}
+
+export type FacetCounts = {
+  amenities: Record<string, number>;
+  slotTypes: Record<string, number>;
+  vehicles: Record<string, number>;
+  rates: Record<string, number>;
+};
+
+export type FacetOptions = {
+  amenityKeys: readonly string[];
+  slotTypeKeys: readonly string[];
+  rateKeys: readonly RateFilter[];
+};
+
+/**
+ * Live counts for the filter labels ("CCTV (12)"): how many spaces would match with that
+ * option picked, given every other active filter. Counts therefore follow the result set,
+ * and toggling one option never zeroes its own label by construction.
+ */
+export function facetCounts<T extends FilterableSlot>(
+  slots: readonly T[],
+  filters: MapFilters,
+  priceOf: (slot: T) => number | null,
+  options: FacetOptions,
+): FacetCounts {
+  const passing = (skip?: FacetDim) =>
+    slots.filter((slot) => matchesFilters(slot, filters, priceOf, skip));
+
+  const counts: FacetCounts = { amenities: {}, slotTypes: {}, vehicles: {}, rates: {} };
+
+  const withoutAmenities = passing("amenities");
+  for (const key of options.amenityKeys) {
+    counts.amenities[key] = withoutAmenities.filter((slot) => amenityOn(slot, key)).length;
+  }
+
+  const withoutTypes = passing("slotTypes");
+  for (const key of options.slotTypeKeys) {
+    counts.slotTypes[key] = withoutTypes.filter(
+      (slot) => (slot.slot_type ?? DEFAULT_SLOT_TYPE) === key,
+    ).length;
+  }
+
+  const withoutVehicle = passing("vehicle");
+  const vehicleMatches = (slot: T, vehicle: VehicleFilter) =>
+    vehicle === "all" || slot.vehicle_type === vehicle || slot.vehicle_type === "both";
+  for (const vehicle of ["all", "car", "bike", "both"] as const) {
+    counts.vehicles[vehicle] = withoutVehicle.filter((slot) =>
+      vehicleMatches(slot, vehicle),
+    ).length;
+  }
+
+  const priced = passing();
+  for (const rate of options.rateKeys) {
+    counts.rates[rate] = priced.filter(
+      (slot) => Number((slot as unknown as Record<string, unknown>)[`${rate}_rate`]) > 0,
+    ).length;
+  }
+
+  return counts;
+}
+
+/* -------------------------------------------------------- owner demand helpers */
+
+export type ListingGapKey = "photos" | "access" | "height" | "reviews" | "availability";
+
+/** One fixable listing gap: what is missing, what it costs, and the field to edit. */
+export type ListingGap = {
+  key: ListingGapKey;
+  label: string;
+  points: number;
+  /** Column or surface the host has to fill in. */
+  field: string;
+};
+
+export type ListingQuality = { score: number; gaps: ListingGap[] };
+
+/** Source of truth for the cap is search.server.ts; that module is server-only. */
+export const SEARCH_RESULT_CAP = 100;
+
+/** Below this many comparable spaces a median is meaningless, so it is suppressed. */
+export const MIN_COMPARABLES = 5;
+
+/** A slot counts as "comparable" when its hourly rate is within this radius. */
+export const COMPARABLE_RADIUS_KM = 1;
+
+/** Availability older than this is flagged as stale advice for the host. */
+export const AVAILABILITY_FRESH_DAYS = 30;
+
+export const LISTING_GAP_POINTS: Record<ListingGapKey, number> = {
+  photos: 30,
+  reviews: 25,
+  access: 20,
+  height: 15,
+  availability: 10,
+};
+
+/** Rounded median (rupees). Even counts average the middle pair. */
+export function medianHourly(values: readonly number[]): number | null {
+  const sorted = values.filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
+  if (sorted.length === 0) return null;
+  const mid = Math.floor(sorted.length / 2);
+  const value = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  return Math.round(value);
+}
+
+export type ListingQualityInput = {
+  photos: readonly string[] | null | undefined;
+  accessInstructions: string | null | undefined;
+  heightLimitCm: number | null | undefined;
+  reviews: number;
+  /** Last time the host touched the opening-hours schedule, ISO string. */
+  availabilityUpdatedAt: string | null | undefined;
+  now?: Date;
+};
+
+/**
+ * 0–100 listing-quality score with the specific gaps that cost points. Advice only: the
+ * score never gates listing visibility (that stays approval + is_available).
+ */
+export function listingQuality(input: ListingQualityInput): ListingQuality {
+  const now = input.now ?? new Date();
+  const gaps: ListingGap[] = [];
+
+  if (!input.photos || input.photos.length === 0) {
+    gaps.push({
+      key: "photos",
+      label: "No photos",
+      points: LISTING_GAP_POINTS.photos,
+      field: "photos",
+    });
+  }
+  if (!input.accessInstructions?.trim()) {
+    gaps.push({
+      key: "access",
+      label: "No access instructions",
+      points: LISTING_GAP_POINTS.access,
+      field: "access_instructions",
+    });
+  }
+  if (input.heightLimitCm == null) {
+    gaps.push({
+      key: "height",
+      label: "No height limit",
+      points: LISTING_GAP_POINTS.height,
+      field: "height_limit_cm",
+    });
+  }
+  if (!(input.reviews > 0)) {
+    gaps.push({
+      key: "reviews",
+      label: "No reviews",
+      points: LISTING_GAP_POINTS.reviews,
+      field: "reviews",
+    });
+  }
+  const updatedAt = input.availabilityUpdatedAt ? Date.parse(input.availabilityUpdatedAt) : NaN;
+  const staleAfter = AVAILABILITY_FRESH_DAYS * 24 * 60 * 60 * 1000;
+  if (!Number.isFinite(updatedAt) || now.getTime() - updatedAt > staleAfter) {
+    gaps.push({
+      key: "availability",
+      label: `Availability not updated in ${AVAILABILITY_FRESH_DAYS} days`,
+      points: LISTING_GAP_POINTS.availability,
+      field: "slot_availability",
+    });
+  }
+
+  // Lightest penalty first, so the host sees the cheapest fix at the top of the list.
+  gaps.sort((a, b) => b.points - a.points || a.key.localeCompare(b.key));
+  const score = Math.max(0, 100 - gaps.reduce((total, gap) => total + gap.points, 0));
+  return { score, gaps };
+}
