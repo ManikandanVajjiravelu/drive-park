@@ -100,6 +100,8 @@ export type Reservation = {
     extra: number;
     expires_at: string;
   } | null;
+  /** When an unpaid hold stops being guaranteed; null once paid or for free bookings. */
+  payment_expires_at?: string | null;
   arrived_at?: string | null;
   late_notified_at?: string | null;
   /** Driver's own "find my car" reminder, e.g. "Level B2, Pillar 14" (migration 0016). */

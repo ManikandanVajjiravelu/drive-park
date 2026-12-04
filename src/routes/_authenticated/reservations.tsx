@@ -30,6 +30,7 @@ import { disputeStage, isHeldOpen, ownerMinutesLeft } from "@/lib/disputes-windo
 import { PayNowButton } from "@/components/PayNowButton";
 import { BookAgainButton } from "@/components/BookAgainButton";
 import { ArrivalActions } from "@/components/ArrivalActions";
+import { SlideToConfirm } from "@/components/SlideToConfirm";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Reservation, Slot } from "@/lib/queries";
 
@@ -64,6 +65,9 @@ function MyReservations() {
   const endSessionServer = useServerFn(endSessionFn);
   const extendServer = useServerFn(extendBookingFn);
   const cancelServer = useServerFn(cancelBookingFn);
+  // One end-session at a time: the slide and the fallback button share this lock, so a
+  // double tap (or two rows) can never send two requests.
+  const [endingId, setEndingId] = useState<string | null>(null);
 
   // A disputed booking is still a live session (the driver is standing at the space), so it
   // stays in Active — with a red badge — instead of disappearing from every section.
@@ -71,14 +75,23 @@ function MyReservations() {
   const upcoming = reservations.filter((r) => r.status === "upcoming");
   const past = reservations.filter((r) => r.status === "completed" || r.status === "cancelled");
 
-  async function endSession(r: ReservationWithSlot) {
-    if (!confirm("End session now? You'll be charged only for the time used.")) return;
+  /**
+   * `options.confirm` is used only by the one-tap fallback: a completed slide is already a
+   * deliberate act and must not double-confirm. Server errors keep their exact messages —
+   * unpaid or unsettled sessions are refused by endSession server-side, not pre-empted here.
+   */
+  async function endSession(r: ReservationWithSlot, options?: { confirm?: boolean }) {
+    if (options?.confirm && !confirm("End session now? You'll be charged only for the time used.")) return;
+    if (endingId) return;
+    setEndingId(r.id);
     try {
       const res = await endSessionServer({ data: { reservationId: r.id } });
       toast.success(res.refund > 0 ? `Session ended · charged ₹${res.finalPrice} · ₹${res.refund} refund on its way` : `Session ended · charged ₹${res.finalPrice}`);
       qc.invalidateQueries({ queryKey: ["my-reservations"] });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not end session");
+    } finally {
+      setEndingId(null);
     }
   }
 
@@ -158,7 +171,14 @@ function MyReservations() {
         {active.length > 0 && (
           <Section title="Active">
             {active.map((r) => (
-              <ActiveCard key={r.id} r={r} onEnd={endSession} onExtend={extend} />
+              <ActiveCard
+                key={r.id}
+                r={r}
+                ending={endingId === r.id}
+                onEnd={endSession}
+                onEndFallback={(reservation) => endSession(reservation, { confirm: true })}
+                onExtend={extend}
+              />
             ))}
           </Section>
         )}
@@ -252,11 +272,15 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function ActiveCard({
   r,
+  ending,
   onEnd,
+  onEndFallback,
   onExtend,
 }: {
   r: ReservationWithSlot;
+  ending: boolean;
   onEnd: (r: ReservationWithSlot) => void;
+  onEndFallback: (r: ReservationWithSlot) => void;
   onExtend: (r: ReservationWithSlot, minutes: number) => void;
 }) {
   const remaining = useCountdown(r.end_time);
@@ -361,12 +385,14 @@ function ActiveCard({
           +1 hr
         </button>
       </div>
-      <button
-        onClick={() => onEnd(r)}
-        className="mt-2 w-full rounded-xl bg-destructive text-destructive-foreground py-2 text-xs font-semibold"
-      >
-        End session (prorated)
-      </button>
+      <SlideToConfirm
+        className="mt-2"
+        label="Slide to end session"
+        hint="Prorated · charged only for the time used"
+        busy={ending}
+        onConfirm={() => onEnd(r)}
+        onFallback={() => onEndFallback(r)}
+      />
       {r.pending_extension && new Date(r.pending_extension.expires_at).getTime() > Date.now() ? (
         <PayNowButton reservationId={r.id} amount={0} slotName={slot.name} />
       ) : null}

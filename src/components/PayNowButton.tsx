@@ -11,9 +11,11 @@ type Props = {
   reservationId: string;
   amount: number;
   slotName: string;
+  /** Fired after the server confirms the payment, so the caller can stop the hold clock. */
+  onPaid?: () => void;
 };
 
-export function PayNowButton({ reservationId, amount, slotName }: Props) {
+export function PayNowButton({ reservationId, amount, slotName, onPaid }: Props) {
   const qc = useQueryClient();
   const { ready, open } = useRazorpay();
   const { data: profile } = useProfile();
@@ -84,6 +86,7 @@ export function PayNowButton({ reservationId, amount, slotName }: Props) {
                 },
               });
               toast.success(payment?.pendingExtension ? "Payment successful — extension confirmed" : "Payment successful — booking confirmed");
+              onPaid?.();
               qc.invalidateQueries({ queryKey: ["my-reservations"] });
               // Paid bookings unlock the exact address and location — refetch the slot.
               qc.invalidateQueries({ queryKey: ["slot"] });
