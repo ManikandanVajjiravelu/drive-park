@@ -12,6 +12,7 @@ import {
   listingQuality,
   matchesFilters,
   medianHourly,
+  isValidDuration,
   sortForMap,
   viewportMoved,
   walkMinutes,
@@ -303,6 +304,30 @@ describe("map filters", () => {
     expect(
       filterSlots.filter((s) => matchesFilters(s, filters({ maxPrice: 1 }), unknown)),
     ).toHaveLength(3);
+  });
+});
+
+describe("window length validity", () => {
+  const hourly = { min: 0.5, max: 24, step: 0.5 };
+  const daily = { min: 1, max: 30, step: 1 };
+
+  it("accepts every valid step, including the ones that used to fail", () => {
+    // Regression: Number.isInteger(value / step + 1e-9) is false for exact values.
+    expect(isValidDuration(2, hourly)).toBe(true);
+    expect(isValidDuration(0.5, hourly)).toBe(true);
+    expect(isValidDuration(24, hourly)).toBe(true);
+    expect(isValidDuration(2.5, hourly)).toBe(true);
+    expect(isValidDuration(1, daily)).toBe(true);
+    expect(isValidDuration(30, daily)).toBe(true);
+  });
+
+  it("rejects off-step and out-of-range values", () => {
+    expect(isValidDuration(0.3, hourly)).toBe(false);
+    expect(isValidDuration(2.2, hourly)).toBe(false);
+    expect(isValidDuration(0, hourly)).toBe(false);
+    expect(isValidDuration(24.5, hourly)).toBe(false);
+    expect(isValidDuration(1.5, daily)).toBe(false);
+    expect(isValidDuration(Number.NaN, hourly)).toBe(false);
   });
 });
 

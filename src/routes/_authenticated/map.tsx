@@ -35,6 +35,7 @@ import { priceSliderRange } from "@/lib/google-maps";
 import {
   facetCounts,
   haversineKm,
+  isValidDuration,
   matchesFilters,
   sortForMap,
   viewportMoved,
@@ -129,8 +130,9 @@ function MapPage() {
   const [length, setLength] = useState(2);
   const [win, setWin] = useState<WindowQuery | null>(null);
   const lim = DURATION_LIMITS[rate];
-  const lengthOk =
-    length >= lim.min && length <= lim.max && Number.isInteger(length / lim.step + 1e-9);
+  // Rounded-step comparison; the old `Number.isInteger(x + 1e-9)` was false for every
+  // valid value, which permanently disabled Search and showed the "Length must be…" hint.
+  const lengthOk = isValidDuration(length, lim);
   const runSearch = useServerFn(searchSlotsForWindow);
   const search = useQuery({
     queryKey: ["window-search", win],
@@ -266,6 +268,15 @@ function MapPage() {
   const openCount = windowActive
     ? sorted.filter((s) => results.get(s.id)?.available).length
     : sorted.filter((s) => s.status === "open").length;
+
+  const hasActiveFilters =
+    vehicle !== "all" || amenities.size > 0 || slotTypes.size > 0 || maxPriceChoice !== null;
+  function clearFilters() {
+    setVehicle("all");
+    setAmenities(new Set());
+    setSlotTypes(new Set());
+    setMaxPriceChoice(null);
+  }
 
   // The server caps the window search; anything past the cap is off the list, not closed.
   const truncated = (search.data?.length ?? 0) === SEARCH_RESULT_CAP;
@@ -492,7 +503,7 @@ function MapPage() {
             submitWindow();
           }}
         >
-          <label className="flex-1 min-w-[10rem]">
+          <label className="flex-1 min-w-[10rem] lg:min-w-0 lg:max-w-xs lg:flex-none">
             <span className="block text-white/60 font-semibold uppercase text-[10px] mb-1">
               When? Arrive
             </span>
@@ -553,52 +564,58 @@ function MapPage() {
           </div>
         )}
 
-        <div className="flex items-center gap-2 mt-4">
-          <div className="flex-1 flex bg-white/10 rounded-full p-1 lg:hidden">
+        <div className="lg:flex lg:flex-wrap lg:items-center lg:gap-2">
+          <div className="flex items-center gap-2 mt-4 lg:mt-0">
+            <div className="flex-1 flex bg-white/10 rounded-full p-1 lg:hidden">
+              <button
+                onClick={() => setView("map")}
+                className={`flex-1 flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold transition ${view === "map" ? "bg-primary text-primary-foreground" : "text-white/70"}`}
+              >
+                <MapPin className="w-3.5 h-3.5" />
+                Map
+              </button>
+              <button
+                onClick={() => setView("list")}
+                className={`flex-1 flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold transition ${view === "list" ? "bg-primary text-primary-foreground" : "text-white/70"}`}
+              >
+                <ListIcon className="w-3.5 h-3.5" />
+                List
+              </button>
+            </div>
             <button
-              onClick={() => setView("map")}
-              className={`flex-1 flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold transition ${view === "map" ? "bg-primary text-primary-foreground" : "text-white/70"}`}
+              onClick={() => setShowFilters(!showFilters)}
+              className={`flex items-center gap-1 px-3 py-2 rounded-full text-xs font-semibold ${showFilters ? "bg-primary text-primary-foreground" : "bg-white/10"}`}
             >
-              <MapPin className="w-3.5 h-3.5" />
-              Map
+              <Filter className="w-3.5 h-3.5" />
+              Filter
             </button>
             <button
-              onClick={() => setView("list")}
-              className={`flex-1 flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold transition ${view === "list" ? "bg-primary text-primary-foreground" : "text-white/70"}`}
+              onClick={() => locate(true)}
+              aria-label="My location"
+              title="My location"
+              className="w-11 h-11 grid place-items-center rounded-full bg-white/10 shrink-0"
             >
-              <ListIcon className="w-3.5 h-3.5" />
-              List
+              <LocateFixed className="w-4 h-4" />
             </button>
+            <ThemeQuickToggle className="bg-white/10 text-white shrink-0" />
           </div>
-          <button
-            onClick={() => setShowFilters(!showFilters)}
-            className={`flex items-center gap-1 px-3 py-2 rounded-full text-xs font-semibold ${showFilters ? "bg-primary text-primary-foreground" : "bg-white/10"}`}
-          >
-            <Filter className="w-3.5 h-3.5" />
-            Filter
-          </button>
-          <button
-            onClick={() => locate(true)}
-            aria-label="My location"
-            title="My location"
-            className="w-11 h-11 grid place-items-center rounded-full bg-white/10 shrink-0"
-          >
-            <LocateFixed className="w-4 h-4" />
-          </button>
-          <ThemeQuickToggle className="bg-white/10 text-white shrink-0" />
-        </div>
 
-        <div role="group" aria-label="Sort results" className="mt-3 flex gap-1.5">
-          {SORT_TABS.map((tab) => (
-            <button
-              key={tab.mode}
-              onClick={() => setSortMode(tab.mode)}
-              aria-pressed={sortMode === tab.mode}
-              className={`min-h-9 px-3 rounded-full text-xs font-semibold ${sortMode === tab.mode ? "bg-primary text-primary-foreground" : "bg-white/10 text-white/80"}`}
-            >
-              {tab.label}
-            </button>
-          ))}
+          <div
+            role="group"
+            aria-label="Sort results"
+            className="mt-3 flex gap-1.5 lg:mt-0 lg:ml-auto"
+          >
+            {SORT_TABS.map((tab) => (
+              <button
+                key={tab.mode}
+                onClick={() => setSortMode(tab.mode)}
+                aria-pressed={sortMode === tab.mode}
+                className={`min-h-9 px-3 rounded-full text-xs font-semibold ${sortMode === tab.mode ? "bg-primary text-primary-foreground" : "bg-white/10 text-white/80"}`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
         {locNotice && (
           <p role="status" className="mt-2 text-xs text-white/80">
@@ -851,9 +868,24 @@ function MapPage() {
             </div>
           ))}
           {sorted.length === 0 && (
-            <p className="text-center text-sm text-muted-foreground py-8">
-              No slots match your filters.
-            </p>
+            <div className="py-8 text-center lg:py-12">
+              <p className="text-sm text-muted-foreground">
+                {slots.length === 0
+                  ? `No spaces are listed ${
+                      destination ? `near ${destination.label}` : "near you"
+                    } yet.`
+                  : "No slots match your filters."}
+              </p>
+              {slots.length > 0 && hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="mt-3 min-h-11 rounded-full border border-border px-4 text-xs font-semibold transition-colors hover:bg-muted"
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>

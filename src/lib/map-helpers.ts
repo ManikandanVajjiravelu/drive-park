@@ -111,8 +111,24 @@ export function sortForMap<T extends Rankable>(items: readonly T[], mode: MapSor
     .map(({ item }) => item);
 }
 
-/* ------------------------------------------------------------------ filters */
+/* --------------------------------------------------------------- window length */
 
+export type DurationLimits = { min: number; max: number; step: number };
+
+/**
+ * True when `value` sits on the step grid for these limits (half-hour steps, whole days,
+ * whole months). Compares the rounded step count instead of adding an epsilon to the
+ * quotient: `Number.isInteger(4 + 1e-9)` is false, which made every valid length look
+ * invalid and left the map's Search button disabled.
+ */
+export function isValidDuration(value: number, limits: DurationLimits): boolean {
+  if (!Number.isFinite(value)) return false;
+  if (value < limits.min || value > limits.max) return false;
+  const steps = value / limits.step;
+  return Math.abs(steps - Math.round(steps)) < 1e-9;
+}
+
+/* ------------------------------------------------------------------ filters */
 export type VehicleFilter = "all" | "car" | "bike" | "both";
 export type RateFilter = "hourly" | "daily" | "monthly";
 
