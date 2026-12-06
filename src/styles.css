@@ -40,6 +40,9 @@
 
 :root {
   --radius: 0.875rem;
+  /* Width of the desktop rail. Drives the sidebar, the shell offset and the floating
+     checkout bar, so the three can never drift apart. */
+  --sidebar-w: 16rem;
   --background: oklch(0.97 0.01 85); /* #FAF6EF warm cream */
   --foreground: oklch(0.25 0.03 290); /* #2A2438 plum-charcoal */
   --card: oklch(0.98 0.008 85);
@@ -144,6 +147,16 @@
   background: var(--color-background);
   position: relative;
   padding-bottom: 5rem;
+}
+
+/* Desktop: full-bleed shell, the rail is fixed to the window and the page content is
+   centred in the space that remains. Declared here because this rule is unlayered and
+   would beat any `lg:max-w-*` utility on the same element. */
+@media (min-width: 64rem) {
+  .mobile-shell {
+    max-width: none;
+    padding-bottom: 0;
+  }
 }
 
 .leaflet-container {

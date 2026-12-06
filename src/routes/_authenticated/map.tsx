@@ -1,5 +1,5 @@
 import { RouteError, RouteNotFound } from "@/components/RouteError";
-import { useCallback, useEffect, useState, lazy, Suspense, useMemo } from "react";
+import { useCallback, useEffect, useRef, useState, lazy, Suspense, useMemo } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -360,8 +360,15 @@ function MapPage() {
 
   const handleViewportChange = useCallback((next: LatLng) => setViewport(next), []);
 
-  /** A pin tap opens the bottom sheet; SlotMap focuses the pin when it is off-screen. */
-  const selectSlot = useCallback((id: string) => setSelectedSlotId(id), []);
+  // Desktop pins drive the side list; the card refs are only registered there because the
+  // list column exists at lg. On mobile the sheet is the only surface.
+  const listRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const selectSlot = useCallback((id: string) => {
+    setSelectedSlotId(id);
+    if (typeof window !== "undefined" && window.matchMedia("(min-width: 64rem)").matches) {
+      listRefs.current.get(id)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, []);
 
   // 3D (flagged). Locked policy for every slot except the caller's own; exact data is
   // requested only for own slots — never for other users' slots.
@@ -442,8 +449,8 @@ function MapPage() {
   };
 
   return (
-    <div className="flex flex-col" style={{ minHeight: "calc(100dvh - 5rem)" }}>
-      <div className="bg-[var(--surface-dark)] text-white px-5 pt-8 pb-5 rounded-b-3xl">
+    <div className="flex flex-col lg:h-dvh lg:min-h-0" style={{ minHeight: "calc(100dvh - 5rem)" }}>
+      <div className="bg-[var(--surface-dark)] text-white px-5 pt-8 pb-5 rounded-b-3xl lg:rounded-b-none lg:border-b lg:border-border lg:px-8 lg:pb-4 lg:pt-6">
         <div className="flex items-center justify-between">
           <div>
             <div className="text-xs text-white/60 font-semibold uppercase tracking-wider truncate max-w-[60vw]">
@@ -547,7 +554,7 @@ function MapPage() {
         )}
 
         <div className="flex items-center gap-2 mt-4">
-          <div className="flex-1 flex bg-white/10 rounded-full p-1">
+          <div className="flex-1 flex bg-white/10 rounded-full p-1 lg:hidden">
             <button
               onClick={() => setView("map")}
               className={`flex-1 flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold transition ${view === "map" ? "bg-primary text-primary-foreground" : "text-white/70"}`}
@@ -717,8 +724,10 @@ function MapPage() {
         </p>
       )}
 
-      {view === "map" ? (
-        <div className="flex-1 min-h-[60vh] relative">
+      <div className="flex flex-1 flex-col lg:min-h-0 lg:flex-row">
+        <div
+          className={`relative flex-1 min-h-[60vh] lg:h-full lg:min-h-0 lg:w-2/3 ${view === "map" ? "block" : "hidden"} lg:block`}
+        >
           {show3DToggle && (
             <div
               role="group"
@@ -798,8 +807,9 @@ function MapPage() {
             />
           )}
         </div>
-      ) : (
-        <div className="px-4 py-4 space-y-3">
+        <div
+          className={`${view === "list" ? "block" : "hidden"} space-y-3 px-4 py-4 lg:block lg:h-full lg:w-1/3 lg:overflow-y-auto lg:border-l lg:border-border lg:px-5 lg:py-5`}
+        >
           <div className="flex items-center justify-between gap-2 px-1">
             <div role="status" className="text-xs text-muted-foreground font-semibold">
               {sorted.length} {sorted.length === 1 ? "spot" : "spots"}{" "}
@@ -820,17 +830,25 @@ function MapPage() {
             </p>
           )}
           {sorted.map((s) => (
-            <SlotCard
-              demand={demandFor(s)}
+            <div
               key={s.id}
-              slot={s}
-              anchor={anchor}
-              destinationLabel={destination?.label ?? null}
-              favorited={favSet.has(s.id)}
-              onFav={() => toggleFav(s.id)}
-              onClick={() => openSlot(s.id)}
-              windowResult={windowActive ? (results.get(s.id) ?? null) : undefined}
-            />
+              ref={(el) => {
+                if (el) listRefs.current.set(s.id, el);
+                else listRefs.current.delete(s.id);
+              }}
+            >
+              <SlotCard
+                demand={demandFor(s)}
+                slot={s}
+                anchor={anchor}
+                destinationLabel={destination?.label ?? null}
+                favorited={favSet.has(s.id)}
+                selected={selectedSlotId === s.id}
+                onFav={() => toggleFav(s.id)}
+                onClick={() => openSlot(s.id)}
+                windowResult={windowActive ? (results.get(s.id) ?? null) : undefined}
+              />
+            </div>
           ))}
           {sorted.length === 0 && (
             <p className="text-center text-sm text-muted-foreground py-8">
@@ -838,7 +856,7 @@ function MapPage() {
             </p>
           )}
         </div>
-      )}
+      </div>
     </div>
   );
 }
@@ -849,6 +867,7 @@ function SlotCard({
   anchor,
   destinationLabel,
   favorited,
+  selected,
   onFav,
   onClick,
   windowResult,
@@ -865,6 +884,7 @@ function SlotCard({
   anchor: [number, number];
   destinationLabel?: string | null;
   favorited: boolean;
+  selected?: boolean;
   onFav: () => void;
   onClick: () => void;
 }) {
@@ -881,7 +901,9 @@ function SlotCard({
   const reasonText = windowMode ? (windowResult ? REASON_TEXT[windowResult.reason] : null) : null;
   return (
     <div
-      className={`relative card-elevated overflow-hidden transition ${full ? "opacity-60" : ""}`}
+      className={`relative card-elevated overflow-hidden transition-[transform,box-shadow] duration-200 ease-out lg:[@media(hover:hover)]:hover:-translate-y-1 lg:[@media(hover:hover)]:hover:shadow-lg ${
+        selected ? "ring-2 ring-primary ring-offset-2 ring-offset-background" : ""
+      } ${full ? "opacity-60" : ""}`}
     >
       <button onClick={onClick} className="w-full text-left active:scale-[0.98]">
         <div className="relative">

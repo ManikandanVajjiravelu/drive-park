@@ -1,5 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
 
+// These specs assert the phone layout (Map/List toggle, bottom sheet). At lg the map is a
+// split view and the toggle is intentionally hidden, so pin the viewport rather than let the
+// project matrix run them at 1280px.
+test.use({ viewport: { width: 390, height: 844 } });
+
 // Signed-in map specs. Skipped unless E2E login secrets are set.
 const EMAIL = process.env.E2E_USER_EMAIL;
 const PASSWORD = process.env.E2E_USER_PASSWORD;

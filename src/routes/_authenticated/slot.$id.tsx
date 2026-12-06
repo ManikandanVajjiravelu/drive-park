@@ -301,10 +301,10 @@ function SlotDetail() {
   }
 
   return (
-    <div className="pb-[calc(6.5rem+env(safe-area-inset-bottom))]">
+    <div className="pb-[calc(6.5rem+env(safe-area-inset-bottom))] lg:mx-auto lg:w-full lg:max-w-3xl lg:px-6 lg:pb-28">
       <div className="relative">
         {slot.photos[0] ? (
-          <img src={slot.photos[0]} alt="" className="w-full h-72 object-cover" />
+          <img src={slot.photos[0]} alt="" className="h-72 w-full object-cover lg:h-96" />
         ) : (
           <div className="w-full h-72 bg-muted" />
         )}

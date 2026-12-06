@@ -82,12 +82,17 @@ function MyReservations() {
    * unpaid or unsettled sessions are refused by endSession server-side, not pre-empted here.
    */
   async function endSession(r: ReservationWithSlot, options?: { confirm?: boolean }) {
-    if (options?.confirm && !confirm("End session now? You'll be charged only for the time used.")) return;
+    if (options?.confirm && !confirm("End session now? You'll be charged only for the time used."))
+      return;
     if (endingId) return;
     setEndingId(r.id);
     try {
       const res = await endSessionServer({ data: { reservationId: r.id } });
-      toast.success(res.refund > 0 ? `Session ended · charged ₹${res.finalPrice} · ₹${res.refund} refund on its way` : `Session ended · charged ₹${res.finalPrice}`);
+      toast.success(
+        res.refund > 0
+          ? `Session ended · charged ₹${res.finalPrice} · ₹${res.refund} refund on its way`
+          : `Session ended · charged ₹${res.finalPrice}`,
+      );
       qc.invalidateQueries({ queryKey: ["my-reservations"] });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not end session");
@@ -99,7 +104,11 @@ function MyReservations() {
   async function extend(r: ReservationWithSlot, minutes: number) {
     try {
       const res = await extendServer({ data: { reservationId: r.id, minutes } });
-      toast.success(res.needsPayment ? `Pay ₹${res.extraCost} within 15 min to confirm +${minutes} min` : `+${minutes} min · ₹${res.extraCost}`);
+      toast.success(
+        res.needsPayment
+          ? `Pay ₹${res.extraCost} within 15 min to confirm +${minutes} min`
+          : `+${minutes} min · ₹${res.extraCost}`,
+      );
       qc.invalidateQueries({ queryKey: ["my-reservations"] });
       qc.invalidateQueries({ queryKey: ["reservation-payment", r.id] });
     } catch (e) {
@@ -111,11 +120,12 @@ function MyReservations() {
     const policy = (slot?.cancellation_policy ?? "moderate") as "flexible" | "moderate" | "strict";
     const r0 = reservations.find((x) => x.id === id);
     const share = cancellationRefundShare(policy, startTime, Date.now(), r0?.created_at);
-    const msg = share === 1
-      ? `Cancel this booking? You'll get a full refund (${POLICY_META[policy].label} policy).`
-      : share > 0
-        ? `Cancel this booking? You'll get a ${Math.round(share * 100)}% refund (${POLICY_META[policy].label} policy).`
-        : `Cancel this booking? No refund per ${POLICY_META[policy].label} policy (${POLICY_META[policy].hoursBefore}h notice required).`;
+    const msg =
+      share === 1
+        ? `Cancel this booking? You'll get a full refund (${POLICY_META[policy].label} policy).`
+        : share > 0
+          ? `Cancel this booking? You'll get a ${Math.round(share * 100)}% refund (${POLICY_META[policy].label} policy).`
+          : `Cancel this booking? No refund per ${POLICY_META[policy].label} policy (${POLICY_META[policy].hoursBefore}h notice required).`;
     if (!confirm(msg)) return;
     let error: string | null = null;
     let refunded = 0;
@@ -168,7 +178,7 @@ function MyReservations() {
       <div className="bg-[var(--surface-dark)] text-white px-5 pt-8 pb-4">
         <h1 className="text-2xl font-black">My Bookings</h1>
       </div>
-      <div className="space-y-8 px-4 py-5">
+      <div className="space-y-8 px-4 py-5 lg:mx-auto lg:max-w-6xl lg:px-8 lg:py-8">
         {active.length > 0 && (
           <Section title="Active">
             {active.map((r) => (
@@ -191,9 +201,15 @@ function MyReservations() {
           </Section>
         )}
         {past.length > 0 && (
-          <Section title="Past">
+          <Section
+            title="Past"
+            gridClassName="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 lg:gap-6"
+          >
             {past.map((r) => (
-              <div key={r.id} className="rounded-2xl border border-border bg-card p-5">
+              <div
+                key={r.id}
+                className="h-full rounded-2xl border border-border bg-card p-5 transition-[transform,box-shadow] duration-200 ease-out lg:p-6 lg:[@media(hover:hover)]:hover:-translate-y-1 lg:[@media(hover:hover)]:hover:shadow-lg"
+              >
                 <div className="font-semibold">{r.slot?.name ?? "Slot"}</div>
                 <div className="text-xs text-muted-foreground">
                   {new Date(r.start_time).toLocaleString()} · ₹{billedAmount(r)}
@@ -260,13 +276,21 @@ function MyReservations() {
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({
+  title,
+  children,
+  gridClassName = "grid grid-cols-1 gap-4 md:grid-cols-2 lg:gap-6",
+}: {
+  title: string;
+  children: React.ReactNode;
+  gridClassName?: string;
+}) {
   return (
     <div>
       <h2 className="mb-3 text-[11px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
         {title}
       </h2>
-      <div className="space-y-4">{children}</div>
+      <div className={gridClassName}>{children}</div>
     </div>
   );
 }
@@ -291,7 +315,7 @@ function ActiveCard({
   const slot = r.slot;
   if (!slot) return null;
   return (
-    <div className="rounded-2xl bg-primary/10 border-2 border-primary p-4">
+    <div className="h-full rounded-2xl bg-primary/10 border-2 border-primary p-4 transition-[transform,box-shadow] duration-200 ease-out lg:p-6 lg:[@media(hover:hover)]:hover:-translate-y-1 lg:[@media(hover:hover)]:hover:shadow-lg">
       <div className="flex items-start justify-between">
         <div className="min-w-0">
           <div className="font-bold">
@@ -341,7 +365,9 @@ function ActiveCard({
       )}
       <ParkingNote r={r} />
       {slot.access_instructions && (
-        <div className="mt-2 text-xs bg-background/60 border border-border rounded-lg p-2">{slot.access_instructions}</div>
+        <div className="mt-2 text-xs bg-background/60 border border-border rounded-lg p-2">
+          {slot.access_instructions}
+        </div>
       )}
       <div className="mt-3">
         <ArrivalActions reservation={r} />
@@ -574,7 +600,11 @@ function UpcomingCard({
       <div className="mt-2 flex items-center gap-1 text-[11px] text-muted-foreground">
         <ShieldCheck className="w-3 h-3" />
         <span className="capitalize">{POLICY_META[policy].label}</span> ·{" "}
-        {share === 1 ? "Full refund if cancelled now" : share > 0 ? `${Math.round(share * 100)}% refund if cancelled now` : "No refund if cancelled now"}
+        {share === 1
+          ? "Full refund if cancelled now"
+          : share > 0
+            ? `${Math.round(share * 100)}% refund if cancelled now`
+            : "No refund if cancelled now"}
       </div>
       <div className="mt-3">
         <ArrivalActions reservation={r} showAccessInstructions />
@@ -665,7 +695,10 @@ function ReceiptModal({ r, onClose }: { r: ReservationWithSlot; onClose: () => v
             <span className="text-muted-foreground">Total paid</span>
             <strong className="text-xl font-black">₹{billedAmount(r)}</strong>
             {billedAmount(r) !== Number(r.total_price) && (
-              <div className="text-xs text-muted-foreground">Charged ₹{r.total_price} · refund ₹{(Number(r.total_price) - billedAmount(r)).toFixed(2)}</div>
+              <div className="text-xs text-muted-foreground">
+                Charged ₹{r.total_price} · refund ₹
+                {(Number(r.total_price) - billedAmount(r)).toFixed(2)}
+              </div>
             )}
           </div>
           <div className="mt-4 text-[10px] text-muted-foreground text-center">

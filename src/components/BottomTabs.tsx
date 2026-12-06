@@ -1,26 +1,18 @@
 import { Link } from "@tanstack/react-router";
-import { Map, Calendar, User, LayoutGrid, ClipboardList, BarChart3 } from "lucide-react";
 import type { Profile } from "@/lib/queries";
+import { navItemsForRole } from "@/components/nav-items";
 
+/**
+ * Mobile tab bar (below lg). Hidden at lg where DesktopSidebar takes over; the `/slot/*`
+ * checkout rule still unmounts it entirely on phones.
+ */
 export function BottomTabs({ role }: { role: Profile["role"] }) {
-  const items =
-    role === "driver"
-      ? [
-          { to: "/map", icon: Map, label: "Map" },
-          { to: "/reservations", icon: Calendar, label: "Bookings" },
-          { to: "/profile", icon: User, label: "Profile" },
-        ]
-      : [
-          { to: "/my-slots", icon: LayoutGrid, label: "My Slots" },
-          { to: "/bookings", icon: ClipboardList, label: "Bookings" },
-          { to: "/demand", icon: BarChart3, label: "Demand" },
-          { to: "/profile", icon: User, label: "Profile" },
-        ];
+  const items = navItemsForRole(role);
 
   return (
     <nav
       aria-label="Main"
-      className="fixed bottom-0 left-1/2 z-50 w-full max-w-md -translate-x-1/2 border-t border-border/60 bg-background/95 backdrop-blur-md supports-[backdrop-filter]:bg-background/75"
+      className="fixed bottom-0 left-1/2 z-50 w-full max-w-md -translate-x-1/2 border-t border-border/60 bg-background/95 backdrop-blur-md supports-[backdrop-filter]:bg-background/75 lg:hidden"
     >
       <div className="flex items-center justify-around gap-1 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         {items.map(({ to, icon: Icon, label }) => (

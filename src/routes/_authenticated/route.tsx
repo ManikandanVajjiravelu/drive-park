@@ -9,6 +9,7 @@ import { useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useProfile } from "@/lib/queries";
 import { BottomTabs } from "@/components/BottomTabs";
+import { DesktopSidebar } from "@/components/DesktopSidebar";
 import { useQueryClient } from "@tanstack/react-query";
 
 export const Route = createFileRoute("/_authenticated")({
@@ -51,8 +52,11 @@ function Shell() {
   }
 
   return (
-    <div className="mobile-shell">
-      <Outlet />
+    <div className="mobile-shell lg:pl-[var(--sidebar-w)]">
+      <DesktopSidebar role={profile.role} />
+      <div className="lg:mx-auto lg:w-full lg:max-w-7xl">
+        <Outlet />
+      </div>
       {!immersive && <BottomTabs role={profile.role} />}
     </div>
   );

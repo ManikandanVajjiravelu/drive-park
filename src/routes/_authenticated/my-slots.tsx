@@ -16,8 +16,9 @@ function MySlots() {
   const qc = useQueryClient();
   const { data: bookings = [] } = useOwnerBookings();
   const openCount = (slotId: string) =>
-    bookings.filter((b) => b.slot_id === slotId && (b.status === "upcoming" || b.status === "active"))
-      .length;
+    bookings.filter(
+      (b) => b.slot_id === slotId && (b.status === "upcoming" || b.status === "active"),
+    ).length;
 
   async function toggle(id: string, current: "open" | "full") {
     const next = current === "open" ? "full" : "open";
@@ -100,9 +101,12 @@ function MySlots() {
           </Link>
         </div>
       </div>
-      <div className="px-4 py-4 space-y-3">
+      <div className="grid grid-cols-1 gap-4 px-4 py-4 md:grid-cols-2 lg:grid-cols-3 lg:gap-6 lg:px-8 lg:py-6">
         {active.map((s) => (
-          <div key={s.id} className="rounded-2xl bg-card border border-border overflow-hidden">
+          <div
+            key={s.id}
+            className="h-full overflow-hidden rounded-2xl border border-border bg-card transition-[transform,box-shadow] duration-200 ease-out lg:[@media(hover:hover)]:hover:-translate-y-1 lg:[@media(hover:hover)]:hover:shadow-lg"
+          >
             {s.photos[0] && <img src={s.photos[0]} className="w-full h-32 object-cover" alt="" />}
             <div className="p-3">
               <div className="flex items-start justify-between gap-2">
@@ -172,7 +176,7 @@ function MySlots() {
           </div>
         ))}
         {active.length === 0 && (
-          <div className="text-center py-12">
+          <div className="text-center py-12 lg:col-span-full">
             <p className="text-sm text-muted-foreground mb-4">You haven't listed any slots yet.</p>
             <Link
               to="/add-slot"
@@ -183,7 +187,7 @@ function MySlots() {
           </div>
         )}
         {archived.length > 0 && (
-          <div className="pt-6">
+          <div className="pt-6 lg:col-span-full">
             <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-2">
               Archived
             </h2>

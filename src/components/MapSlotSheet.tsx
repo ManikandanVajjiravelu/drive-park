@@ -36,7 +36,7 @@ export function MapSlotSheet({
       aria-label={`Selected space: ${slot.name}`}
       className={[
         "animate-sheet-up absolute inset-x-0 bottom-0 z-20 rounded-t-3xl border-t border-border bg-card",
-        "shadow-[0_-12px_40px_-20px_rgba(0,0,0,0.5)] motion-reduce:animate-none",
+        "shadow-[0_-12px_40px_-20px_rgba(0,0,0,0.5)] motion-reduce:animate-none lg:hidden",
         className ?? "",
       ].join(" ")}
     >
