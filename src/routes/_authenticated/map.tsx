@@ -283,7 +283,10 @@ function MapPage() {
 
   function locate(userAsked: boolean) {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
-      if (userAsked) setLocNotice("Location isn't available on this device.");
+      if (userAsked) {
+        setLocNotice("Location isn't available on this device.");
+        toast.error("Location isn't available on this device.");
+      }
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -294,12 +297,14 @@ function MapPage() {
         if (userAsked) setDestination(null);
       },
       (err) => {
-        if (userAsked || err.code === err.PERMISSION_DENIED)
-          setLocNotice(
-            err.code === err.PERMISSION_DENIED
-              ? "Location permission is off. Allow it in your browser settings to see spaces near you."
-              : "Couldn't get your location. Showing Chennai.",
-          );
+        const denied = err.code === err.PERMISSION_DENIED;
+        const message = denied
+          ? "Location permission is off. Allow it in your browser settings to see spaces near you."
+          : "Couldn't get your location. Showing Chennai.";
+        if (userAsked || denied) setLocNotice(message);
+        // The message now lives in the filter panel, so an explicit tap still needs an
+        // immediate answer even when the panel is closed.
+        if (userAsked) toast.error(message);
       },
       { timeout: 8000 },
     );
@@ -564,70 +569,51 @@ function MapPage() {
           </div>
         )}
 
-        <div className="lg:flex lg:flex-wrap lg:items-center lg:gap-2">
-          <div className="flex items-center gap-2 mt-4 lg:mt-0">
-            <div className="flex-1 flex bg-white/10 rounded-full p-1 lg:hidden">
-              <button
-                onClick={() => setView("map")}
-                className={`flex-1 flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold transition ${view === "map" ? "bg-primary text-primary-foreground" : "text-white/70"}`}
-              >
-                <MapPin className="w-3.5 h-3.5" />
-                Map
-              </button>
-              <button
-                onClick={() => setView("list")}
-                className={`flex-1 flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold transition ${view === "list" ? "bg-primary text-primary-foreground" : "text-white/70"}`}
-              >
-                <ListIcon className="w-3.5 h-3.5" />
-                List
-              </button>
-            </div>
+        <div className="flex items-center gap-2 mt-4">
+          <div className="flex-1 flex bg-white/10 rounded-full p-1 lg:hidden">
             <button
-              onClick={() => setShowFilters(!showFilters)}
-              className={`flex items-center gap-1 px-3 py-2 rounded-full text-xs font-semibold ${showFilters ? "bg-primary text-primary-foreground" : "bg-white/10"}`}
+              onClick={() => setView("map")}
+              className={`flex-1 flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold transition ${view === "map" ? "bg-primary text-primary-foreground" : "text-white/70"}`}
             >
-              <Filter className="w-3.5 h-3.5" />
-              Filter
+              <MapPin className="w-3.5 h-3.5" />
+              Map
             </button>
             <button
-              onClick={() => locate(true)}
-              aria-label="My location"
-              title="My location"
-              className="w-11 h-11 grid place-items-center rounded-full bg-white/10 shrink-0"
+              onClick={() => setView("list")}
+              className={`flex-1 flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold transition ${view === "list" ? "bg-primary text-primary-foreground" : "text-white/70"}`}
             >
-              <LocateFixed className="w-4 h-4" />
+              <ListIcon className="w-3.5 h-3.5" />
+              List
             </button>
-            <ThemeQuickToggle className="bg-white/10 text-white shrink-0" />
           </div>
-
-          <div
-            role="group"
-            aria-label="Sort results"
-            className="mt-3 flex gap-1.5 lg:mt-0 lg:ml-auto"
+          <button
+            onClick={() => setShowFilters(!showFilters)}
+            className={`flex items-center gap-1 px-3 py-2 rounded-full text-xs font-semibold ${showFilters ? "bg-primary text-primary-foreground" : "bg-white/10"}`}
           >
-            {SORT_TABS.map((tab) => (
-              <button
-                key={tab.mode}
-                onClick={() => setSortMode(tab.mode)}
-                aria-pressed={sortMode === tab.mode}
-                className={`min-h-9 px-3 rounded-full text-xs font-semibold ${sortMode === tab.mode ? "bg-primary text-primary-foreground" : "bg-white/10 text-white/80"}`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+            <Filter className="w-3.5 h-3.5" />
+            Filter
+          </button>
+          <button
+            onClick={() => locate(true)}
+            aria-label="My location"
+            title="My location"
+            className="w-11 h-11 grid place-items-center rounded-full bg-white/10 shrink-0"
+          >
+            <LocateFixed className="w-4 h-4" />
+          </button>
+          <ThemeQuickToggle className="bg-white/10 text-white shrink-0" />
         </div>
-        {locNotice && (
-          <p role="status" className="mt-2 text-xs text-white/80">
-            {locNotice}
-          </p>
-        )}
 
         {showFilters && (
           <div
             aria-live="polite"
             className="mt-4 space-y-3 text-xs animate-in fade-in slide-in-from-top-2 duration-200 lg:grid lg:grid-cols-2 lg:gap-x-8 lg:gap-y-4 lg:space-y-0 xl:grid-cols-3"
           >
+            {locNotice && (
+              <p role="status" className="text-xs text-white/80 lg:col-span-full">
+                {locNotice}
+              </p>
+            )}
             <p className="sr-only">
               {sorted.length} spaces match. Sorted by{" "}
               {SORT_TABS.find((t) => t.mode === sortMode)?.label ?? "Best match"}.
@@ -827,13 +813,25 @@ function MapPage() {
         <div
           className={`${view === "list" ? "block" : "hidden"} space-y-3 px-4 py-4 lg:block lg:h-full lg:w-1/3 lg:overflow-y-auto lg:border-l lg:border-border lg:px-5 lg:py-5`}
         >
-          <div className="flex items-center justify-between gap-2 px-1">
-            <div role="status" className="text-xs text-muted-foreground font-semibold">
+          <div role="group" aria-label="Sort results" className="flex flex-wrap gap-1.5">
+            {SORT_TABS.map((tab) => (
+              <button
+                key={tab.mode}
+                onClick={() => setSortMode(tab.mode)}
+                aria-pressed={sortMode === tab.mode}
+                className={`min-h-9 rounded-full px-3 text-xs font-semibold transition-colors ${sortMode === tab.mode ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-muted/70"}`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          {sorted.length > 0 && (
+            <div role="status" className="px-1 text-xs font-semibold text-muted-foreground">
               {sorted.length} {sorted.length === 1 ? "spot" : "spots"}{" "}
               {destination ? `near ${destination.label}` : "near you"}
               {windowActive ? ` · ${openCount} free for your time` : ""}
             </div>
-          </div>
+          )}
           {win && search.isFetching && (
             <div aria-hidden className="space-y-3">
               {[0, 1].map((i) => (
