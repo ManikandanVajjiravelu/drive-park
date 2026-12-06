@@ -1,5 +1,5 @@
 import { RouteError, RouteNotFound } from "@/components/RouteError";
-import { useCallback, useEffect, useRef, useState, lazy, Suspense, useMemo } from "react";
+import { useCallback, useEffect, useState, lazy, Suspense, useMemo } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -21,6 +21,7 @@ import type { Map3DItem } from "@/components/Map3DDialog";
 import { demandFromOccupancy, occupancyPercent, type DemandLevel } from "@/lib/pricing";
 import { DemandBadge } from "@/components/PriceBreakdownCard";
 import { ClientOnly } from "@/components/ClientOnly";
+import { MapSlotSheet } from "@/components/MapSlotSheet";
 import {
   MapPin,
   List as ListIcon,
@@ -117,7 +118,6 @@ function MapPage() {
   const [showFilters, setShowFilters] = useState(false);
   const [sortMode, setSortMode] = useState<MapSortMode>("best");
   const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
-  const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   // Camera and the area the driver last searched, for the "search this area" pill.
   const [viewport, setViewport] = useState<LatLng | null>(null);
@@ -251,6 +251,18 @@ function MapPage() {
     });
     return sortForMap(items, sortMode).map((i) => i.s);
   }, [filtered, anchor, results, windowActive, sortMode, rate]);
+  // One selected space drives the bottom sheet; it is derived from the same sorted list the
+  // pins use, so a sheet can never show something the map is not displaying.
+  const selectedSlot = useMemo(
+    () => sorted.find((s) => s.id === selectedSlotId) ?? null,
+    [sorted, selectedSlotId],
+  );
+
+  // Leaving the map (List view) dismisses the sheet instead of resurrecting it later.
+  useEffect(() => {
+    if (view !== "map") setSelectedSlotId(null);
+  }, [view]);
+
   const openCount = windowActive
     ? sorted.filter((s) => results.get(s.id)?.available).length
     : sorted.filter((s) => s.status === "open").length;
@@ -348,17 +360,8 @@ function MapPage() {
 
   const handleViewportChange = useCallback((next: LatLng) => setViewport(next), []);
 
-  /** Pin ↔ card sync: selecting scrolls the card into view; SlotMap focuses the pin. */
-  const selectSlot = useCallback((id: string) => {
-    setSelectedSlotId(id);
-    requestAnimationFrame(() => {
-      cardRefs.current.get(id)?.scrollIntoView({
-        behavior: "smooth",
-        inline: "center",
-        block: "nearest",
-      });
-    });
-  }, []);
+  /** A pin tap opens the bottom sheet; SlotMap focuses the pin when it is off-screen. */
+  const selectSlot = useCallback((id: string) => setSelectedSlotId(id), []);
 
   // 3D (flagged). Locked policy for every slot except the caller's own; exact data is
   // requested only for own slots — never for other users' slots.
@@ -430,8 +433,8 @@ function MapPage() {
       destination?.label ?? null,
     );
 
-  /** Strip price: the window total when there is one, otherwise the listed rate. */
-  const stripPrice = (s: Slot) => {
+  /** Sheet price: the window total when there is one, otherwise the listed rate. */
+  const priceFor = (s: Slot) => {
     const total = windowPrices?.get(s.id)?.total;
     if (total != null) return `₹${total} total`;
     const unit = rate === "hourly" ? "hr" : rate === "daily" ? "day" : "month";
@@ -777,34 +780,22 @@ function MapPage() {
                 selectedId={selectedSlotId}
                 onPinClick={selectSlot}
                 onViewportChange={handleViewportChange}
+                onMapClick={() => setSelectedSlotId(null)}
               />
             </Suspense>
           </ClientOnly>
 
-          {sorted.length > 0 && (
-            <div className="absolute bottom-3 left-0 right-0 z-10">
-              <div
-                role="list"
-                aria-label="Spaces in view"
-                className="flex gap-2 overflow-x-auto px-3 pb-1 snap-x"
-              >
-                {sorted.map((s) => (
-                  <MapSpotCard
-                    key={s.id}
-                    slot={s}
-                    walk={walkFor(s)}
-                    priceText={stripPrice(s)}
-                    selected={selectedSlotId === s.id}
-                    onSelect={() => selectSlot(s.id)}
-                    onOpen={() => openSlot(s.id)}
-                    registerRef={(el) => {
-                      if (el) cardRefs.current.set(s.id, el);
-                      else cardRefs.current.delete(s.id);
-                    }}
-                  />
-                ))}
-              </div>
-            </div>
+          {selectedSlot && (
+            <MapSlotSheet
+              slot={selectedSlot}
+              walk={walkFor(selectedSlot)}
+              priceText={priceFor(selectedSlot)}
+              statusText={
+                windowPrices?.get(selectedSlot.id)?.available ? "Free for your time" : null
+              }
+              onOpen={() => openSlot(selectedSlot.id)}
+              onClose={() => setSelectedSlotId(null)}
+            />
           )}
         </div>
       ) : (
@@ -848,61 +839,6 @@ function MapPage() {
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-/** Compact card in the map strip: select (syncs the pin), or open the full listing. */
-function MapSpotCard({
-  slot,
-  walk,
-  priceText,
-  selected,
-  onSelect,
-  onOpen,
-  registerRef,
-}: {
-  slot: Slot;
-  walk: string | null;
-  priceText: string;
-  selected: boolean;
-  onSelect: () => void;
-  onOpen: () => void;
-  registerRef: (el: HTMLDivElement | null) => void;
-}) {
-  return (
-    <div
-      ref={registerRef}
-      role="listitem"
-      className={`w-60 shrink-0 snap-center overflow-hidden rounded-2xl border bg-card ${selected ? "border-primary ring-2 ring-primary" : "border-border"}`}
-    >
-      <button
-        type="button"
-        onClick={onSelect}
-        aria-pressed={selected}
-        className="block w-full text-left"
-      >
-        {slot.photos[0] ? (
-          <img src={slot.photos[0]} alt="" loading="lazy" className="h-24 w-full object-cover" />
-        ) : (
-          <div className="h-24 w-full bg-muted grid place-items-center">
-            <MapPin className="w-6 h-6 text-muted-foreground" />
-          </div>
-        )}
-        <div className="p-2.5">
-          <div className="truncate text-sm font-bold">{slot.name}</div>
-          <div className="truncate text-[11px] text-muted-foreground">{slot.approx_area}</div>
-          {walk && <div className="mt-0.5 text-[11px] font-semibold">{walk}</div>}
-          <div className="mt-1 text-sm font-black">{priceText}</div>
-        </div>
-      </button>
-      <button
-        type="button"
-        onClick={onOpen}
-        className="w-full border-t border-border bg-primary py-2 text-xs font-bold text-primary-foreground"
-      >
-        View details
-      </button>
     </div>
   );
 }

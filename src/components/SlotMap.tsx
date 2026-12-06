@@ -29,6 +29,7 @@ export default function SlotMap({
   selectedId,
   onViewportChange,
   onPinClick,
+  onMapClick,
 }: {
   slots: Slot[];
   center: [number, number];
@@ -42,11 +43,13 @@ export default function SlotMap({
     string,
     { total: number | null; available: boolean | null; reasonText: string | null }
   >;
-  /** Pin selection, shared with the card strip so pin and card stay in sync. */
+  /** Pin selection, shared with the bottom sheet so pin and sheet stay in sync. */
   selectedId?: string | null;
   /** Where the camera settled. Reporting only — this never triggers a search. */
   onViewportChange?: (viewport: MapViewport) => void;
   onPinClick?: (id: string) => void;
+  /** A tap on empty map: the caller uses it to dismiss the selected-space sheet. */
+  onMapClick?: () => void;
 }) {
   const mapEl = useRef<HTMLDivElement>(null);
   const searchEl = useRef<HTMLInputElement>(null);
@@ -66,6 +69,8 @@ export default function SlotMap({
   onViewportChangeRef.current = onViewportChange;
   const onPinClickRef = useRef(onPinClick);
   onPinClickRef.current = onPinClick;
+  const onMapClickRef = useRef(onMapClick);
+  onMapClickRef.current = onMapClick;
   /**
    * Idle fires for our own camera moves too. Anything inside this window is therefore
    * ignored, so a destination select (or focusing a pin) never looks like the driver
@@ -102,6 +107,12 @@ export default function SlotMap({
         // Viewport reporting only. The search function is never called from here: the
         // driver's single request comes from the "search this area" pill in map.tsx,
         // which is also where the 400 ms pill debounce and the rate limit live.
+        // Marker taps do not bubble to the map in the Maps JS API, so this fires on empty
+        // map taps only — exactly the "dismiss the selected-space sheet" gesture.
+        mapRef.current.addListener("click", () => {
+          onMapClickRef.current?.();
+        });
+
         mapRef.current.addListener("idle", () => {
           if (Date.now() < suppressIdleUntil.current) return;
           const at = mapRef.current?.getCenter();

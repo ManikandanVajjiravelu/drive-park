@@ -1,4 +1,10 @@
-import { createFileRoute, Outlet, redirect, useRouter } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  Outlet,
+  redirect,
+  useRouter,
+  useRouterState,
+} from "@tanstack/react-router";
 import { useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useProfile } from "@/lib/queries";
@@ -19,6 +25,12 @@ function Shell() {
   const { data: profile, isLoading } = useProfile();
   const router = useRouter();
   const qc = useQueryClient();
+  // The booking screen owns the bottom of the viewport (sticky checkout bar). Both
+  // reference apps treat checkout as its own screen rather than stacking it over the
+  // tab bar, so the tabs step aside on /slot/* and the back arrow stays the way out.
+  const immersive = useRouterState({
+    select: (state) => state.location.pathname.startsWith("/slot/"),
+  });
 
   useEffect(() => {
     const { data: sub } = supabase.auth.onAuthStateChange((event) => {
@@ -41,7 +53,7 @@ function Shell() {
   return (
     <div className="mobile-shell">
       <Outlet />
-      <BottomTabs role={profile.role} />
+      {!immersive && <BottomTabs role={profile.role} />}
     </div>
   );
 }

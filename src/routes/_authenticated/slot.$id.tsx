@@ -32,6 +32,7 @@ import {
   Heart,
   Phone,
   MessageCircle,
+  Check,
 } from "lucide-react";
 import { useQueryClient, useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -43,6 +44,7 @@ import { durationSchema, validate, MESSAGES } from "@/lib/validation";
 import { slotAmenities, POLICY_META } from "@/lib/amenities";
 import { PayNowButton } from "@/components/PayNowButton";
 import { HoldCountdown } from "@/components/HoldCountdown";
+import { StickyCheckoutBar } from "@/components/StickyCheckoutBar";
 import { scanPassUrl } from "@/lib/scan-pass";
 import { fitMessage, fitVerdict, isFitWarning } from "@/lib/vehicle-fit";
 
@@ -183,6 +185,17 @@ function SlotDetail() {
     new Date(startTime),
     new Date(new Date(startTime).getTime() + duration * msPerUnit),
   );
+  // Exactly the condition the old in-flow button used, so the sticky bar can never reserve
+  // in a state the previous UI would have blocked.
+  const reserveBlocked =
+    busy || !!durationError || !!hoursError || (rateType === "hourly" && !breakdown);
+  const reserveReason = durationError
+    ? MESSAGES.duration
+    : hoursError
+      ? `${hoursError} Pick another time.`
+      : rateType === "hourly" && !breakdown
+        ? "Working out the price…"
+        : null;
 
   async function refreshPrice() {
     const previous = breakdown?.grandTotal;
@@ -288,7 +301,7 @@ function SlotDetail() {
   }
 
   return (
-    <div className="pb-28">
+    <div className="pb-[calc(6.5rem+env(safe-area-inset-bottom))]">
       <div className="relative">
         {slot.photos[0] ? (
           <img src={slot.photos[0]} alt="" className="w-full h-72 object-cover" />
@@ -414,6 +427,14 @@ function SlotDetail() {
 
         {booked ? (
           <div className="mt-6 rounded-2xl bg-primary/10 border-2 border-primary p-5 text-center">
+            {/* Transform-only: the circle holds its box from first paint, so the QR below
+                never jumps and the animation can never delay the QR rendering. */}
+            <div
+              aria-hidden
+              className="mx-auto mb-2 grid h-16 w-16 place-items-center rounded-full bg-success/15 animate-booking-pop motion-reduce:animate-none"
+            >
+              <Check className="h-9 w-9 text-success" strokeWidth={3} />
+            </div>
             <div className="text-xs font-bold uppercase tracking-wider text-primary-foreground/70">
               Reservation confirmed
             </div>
@@ -669,15 +690,6 @@ function SlotDetail() {
             {hoursError && (
               <p className="text-xs text-destructive">{hoursError} Pick another time.</p>
             )}
-            <button
-              disabled={
-                busy || !!durationError || !!hoursError || (rateType === "hourly" && !breakdown)
-              }
-              onClick={reserve}
-              className="w-full rounded-2xl bg-primary py-4 font-bold text-primary-foreground disabled:opacity-60"
-            >
-              {busy ? "…" : "Reserve now"}
-            </button>
           </div>
         )}
 
@@ -741,6 +753,16 @@ function SlotDetail() {
           )}
         </div>
       </div>
+
+      {!booked && !showFullGate && (
+        <StickyCheckoutBar
+          total={total}
+          busy={busy}
+          disabled={reserveBlocked}
+          reason={reserveReason}
+          onReserve={reserve}
+        />
+      )}
     </div>
   );
 }
