@@ -177,6 +177,45 @@ export default function SlotMap({
     mapRef.current?.setOptions({ styles: mapStyleFor(isDark) });
   }, [isDark, ready]);
 
+  /**
+   * Google Maps only measures its container when told to, so a container that changes size
+   * without the window resizing renders as a grey box. That is load-bearing here: the map
+   * column is `hidden` behind the List view on mobile (0 x 0) and becomes a 2/3 pane at lg,
+   * and the checkout/detail layouts reflow on navigation.
+   *
+   * ResizeObserver sees container-only changes; the window listeners cover older browsers
+   * and orientation changes. Work is coalesced to one frame, and triggering a resize does
+   * not change the container's size, so this cannot loop.
+   */
+  useEffect(() => {
+    if (!ready || !mapEl.current) return;
+    const container = mapEl.current;
+    let frame = 0;
+
+    const refresh = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const g = (window as unknown as { google?: typeof google }).google;
+        if (!g || !mapRef.current) return;
+        // There is no public Map#resize() in the JS API; this is the documented trigger.
+        g.maps.event.trigger(mapRef.current, "resize");
+      });
+    };
+
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => refresh()) : null;
+    observer?.observe(container);
+    window.addEventListener("resize", refresh);
+    window.addEventListener("orientationchange", refresh);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+      window.removeEventListener("resize", refresh);
+      window.removeEventListener("orientationchange", refresh);
+    };
+  }, [ready]);
+
   useEffect(() => {
     if (!ready || !mapRef.current) return;
     markProgrammaticMove();
