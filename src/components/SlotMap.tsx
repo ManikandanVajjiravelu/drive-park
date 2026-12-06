@@ -313,7 +313,7 @@ export default function SlotMap({
   }, [selectedId, ready]);
 
   return (
-    <div className="relative w-full h-full min-h-[60vh]">
+    <div className="relative w-full h-full min-h-[60vh] lg:min-h-0">
       <div ref={mapEl} className="absolute inset-0" />
       {loadError && (
         <div

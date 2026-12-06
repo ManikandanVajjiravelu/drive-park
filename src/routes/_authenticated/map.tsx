@@ -626,7 +626,7 @@ function MapPage() {
         {showFilters && (
           <div
             aria-live="polite"
-            className="mt-4 space-y-3 text-xs animate-in fade-in slide-in-from-top-2 duration-200"
+            className="mt-4 space-y-3 text-xs animate-in fade-in slide-in-from-top-2 duration-200 lg:grid lg:grid-cols-2 lg:gap-x-8 lg:gap-y-4 lg:space-y-0 xl:grid-cols-3"
           >
             <p className="sr-only">
               {sorted.length} spaces match. Sorted by{" "}
@@ -715,7 +715,7 @@ function MapPage() {
                 })}
               </div>
             </div>
-            <label className="block">
+            <label className="block lg:col-span-full">
               <div className="flex justify-between text-white/60 font-semibold uppercase text-[10px] mb-1">
                 <span>Max price</span>
                 <span className="text-primary">₹{maxPrice}</span>
