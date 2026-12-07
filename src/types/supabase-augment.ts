@@ -1,5 +1,16 @@
 import type { Database as BaseDatabase } from "@/integrations/supabase/types";
 
+// Cinema-style bay view (migration 0021): the grid a driver sees when picking a bay.
+// A NULL lot.layout keeps today's flat list; the bay columns stay nullable for slots
+// that are not placed on a grid. Phase 1 only — no booking/pricing code reads these yet.
+export interface LotLayout {
+  rows: number;
+  cols: number;
+  entrance_side: "top" | "bottom" | "left" | "right";
+  /** Blocked cells as [row, col] tuples; empty/omitted = every cell is usable. */
+  blocked?: [number, number][];
+}
+
 export type Database = BaseDatabase & {
   public: {
     Tables: {
@@ -8,16 +19,25 @@ export type Database = BaseDatabase & {
           slot_type: "standard_car" | "compact_car" | "suv_large" | "two_wheeler" | "ev_charging" | "premium_covered" | "valet_handicapped";
           base_rate: number;
           lot_id: string | null;
+          bay_row: number | null;
+          bay_col: number | null;
+          bay_label: string | null;
         };
         Insert: BaseDatabase["public"]["Tables"]["slots"]["Insert"] & {
           slot_type?: "standard_car" | "compact_car" | "suv_large" | "two_wheeler" | "ev_charging" | "premium_covered" | "valet_handicapped";
           base_rate?: number;
           lot_id?: string | null;
+          bay_row?: number | null;
+          bay_col?: number | null;
+          bay_label?: string | null;
         };
         Update: BaseDatabase["public"]["Tables"]["slots"]["Update"] & {
           slot_type?: "standard_car" | "compact_car" | "suv_large" | "two_wheeler" | "ev_charging" | "premium_covered" | "valet_handicapped";
           base_rate?: number;
           lot_id?: string | null;
+          bay_row?: number | null;
+          bay_col?: number | null;
+          bay_label?: string | null;
         };
       };
       parking_lots: {
@@ -32,6 +52,7 @@ export type Database = BaseDatabase & {
           occupied_slots: number;
           created_at: string;
           updated_at: string;
+          layout: LotLayout | null;
         };
         Insert: {
           id?: string;
@@ -44,6 +65,7 @@ export type Database = BaseDatabase & {
           occupied_slots?: number;
           created_at?: string;
           updated_at?: string;
+          layout?: LotLayout | null;
         };
         Update: {
           id?: string;
@@ -56,6 +78,7 @@ export type Database = BaseDatabase & {
           occupied_slots?: number;
           created_at?: string;
           updated_at?: string;
+          layout?: LotLayout | null;
         };
         Relationships: [];
       };
