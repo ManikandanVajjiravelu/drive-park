@@ -21,6 +21,12 @@ bun.lock, seed/helper scripts, NUL bytes, CRLF in the index, and a migration wit
 
 ## SQL: test project first, then production
 
+One important ordering rule: **both `supabase/migrations` and `drizzle/migrations` must run in order on any
+fresh project. `drizzle/migrations` alone is insufficient.** The early tables (including `parking_lots`) were
+created through the Supabase CLI history; the numbered drizzle files build on them. Migration
+`0022_parking_lots_defensive.sql` makes `parking_lots` self-sufficient for drizzle-only environments, but the
+rest of the early schema still comes from `supabase/migrations`.
+
 1. Apply every migration to usop-test first, check it, then apply it to usop-prod.
 2. Run SQL only through scripts/apply-sql.mjs. Never paste statements into a dashboard by hand.
 3. Every `drizzle/migrations/NNNN_name.sql` gets an entry in drizzle/migrations/meta/\_journal.json.
