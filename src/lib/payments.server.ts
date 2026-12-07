@@ -5,6 +5,7 @@ import { createHmac, timingSafeEqual } from "crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/integrations/supabase/types";
 import { REFUND_CONFIG, toPaise } from "@/lib/refund-policy";
+import { notifyHostOfBooking } from "@/lib/host-notify.server";
 
 export type UserCtx = { supabase: SupabaseClient<Database>; userId: string };
 
@@ -220,6 +221,8 @@ export async function applyCapture(paymentId: string) {
   if (r.status !== "cancelled") {
     await db.from("reservations").update({ payment_expires_at: null }).eq("id", r.id);
     await notify(p.user_id, "Payment received", "Your parking booking is confirmed.");
+    // The booking is guaranteed now, so tell the host (in-app + email, best effort).
+    await notifyHostOfBooking(r.id);
     return;
   }
 
@@ -239,6 +242,7 @@ export async function applyCapture(paymentId: string) {
     await logEvent("reopened", r.id, { paymentId: p.id, reason: "late payment, slot still free" });
     await notify(p.user_id, "Booking restored", "Your payment arrived after the hold expired; the slot was still free, so your booking is confirmed.");
     await notifyAdmins("Late payment: booking reopened", `Reservation ${r.id}`);
+    await notifyHostOfBooking(r.id);
   } else {
     await refundReservation(r.id, Number(p.amount_paise), 0, "Late payment on cancelled booking", `late:${p.id}`, "system", p.id);
     await notify(p.user_id, "Payment refunded", "Your payment arrived after the booking expired and the slot was no longer available. A full refund is on its way.");

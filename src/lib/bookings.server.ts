@@ -24,6 +24,7 @@ import type { SlotAvailability } from "@/lib/queries";
 import { balancePaise } from "@/lib/payments.server";
 import { scanPassExpiry } from "@/lib/scan-pass";
 import { signScanPass } from "@/lib/scan-pass.server";
+import { notifyHostOfBooking } from "@/lib/host-notify.server";
 import {
   REFUND_CONFIG,
   cancellationRefundShare,
@@ -289,6 +290,7 @@ export async function createBooking(userId: string, input: CreateBookingInput) {
     scanToken = null;
   }
 
+  let finalTotal = grandTotal;
   if (input.promoCode) {
     const { data: discount, error: promoErr } = await db.rpc("redeem_promo", {
       _code: input.promoCode,
@@ -316,14 +318,19 @@ export async function createBooking(userId: string, input: CreateBookingInput) {
         ...(discounted === 0 ? { payment_expires_at: null } : {}),
       })
       .eq("id", row.id);
-    return {
-      reservationId: row.id,
-      grandTotal: discounted,
-      paymentExpiresAt: discounted === 0 ? null : paymentExpiresAt,
-      scanToken,
-    };
+    finalTotal = discounted;
   }
-  return { reservationId: row.id, grandTotal, paymentExpiresAt, scanToken };
+
+  // A free booking is guaranteed immediately (no payment window), so the host is told now.
+  // Paid bookings are announced from applyCapture() once the money is captured.
+  if (finalTotal === 0) await notifyHostOfBooking(row.id);
+
+  return {
+    reservationId: row.id,
+    grandTotal: finalTotal,
+    paymentExpiresAt: finalTotal === 0 ? null : paymentExpiresAt,
+    scanToken,
+  };
 }
 
 async function ownReservation(userId: string, id: string) {
