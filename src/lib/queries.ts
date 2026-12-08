@@ -1,6 +1,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
+import type { BayInput } from "@/lib/bay-layout";
 
 export type Profile = {
   id: string;
@@ -29,6 +30,10 @@ export type Slot = {
   slot_type: Database["public"]["Enums"]["slot_type"];
   base_rate: number;
   lot_id: string | null;
+  /** Cinema bay grid position (migration 0021); null when the lot has no grid. */
+  bay_row: number | null;
+  bay_col: number | null;
+  bay_label: string | null;
   owner_id: string;
   name: string;
   approx_area: string;
@@ -215,8 +220,11 @@ export const profileQuery = () =>
 export const useProfile = () => useQuery(profileQuery());
 
 /** Public slot columns. Address + access instructions come from get_slots_private. */
-export const SLOT_COLUMNS =
-  "id, owner_id, name, approx_area, lat:public_lat, lng:public_lng, hourly_rate, daily_rate, monthly_rate, status, vehicle_type, vehicle_size_limit, photos, rating, created_at, covered, cctv, disabled_access, height_limit_cm, width_limit_cm, cancellation_policy, archived, lot_id, slot_type, base_rate, is_available, approval_status, approval_note, approved_at";
+// Typed as string on purpose: the generated Database types predate migration 0021, so a
+// literal select string containing bay_row/bay_col/bay_label fails the client's column
+// parser. Rows are validated into Slot by the call sites below.
+export const SLOT_COLUMNS: string =
+  "id, owner_id, name, approx_area, lat:public_lat, lng:public_lng, hourly_rate, daily_rate, monthly_rate, status, vehicle_type, vehicle_size_limit, photos, rating, created_at, covered, cctv, disabled_access, height_limit_cm, width_limit_cm, cancellation_policy, archived, lot_id, slot_type, base_rate, is_available, approval_status, approval_note, approved_at, bay_row, bay_col, bay_label";
 
 export type SlotPrivate = { slot_id: string; full_address: string; access_instructions: string };
 
@@ -262,27 +270,82 @@ export const slotsQuery = () =>
         .eq("archived", false)
         .order("created_at", { ascending: false });
       if (error) throw error;
-      return (data ?? []) as Slot[];
+      return (data ?? []) as unknown as Slot[];
     },
   });
 export const useSlots = () => useQuery(slotsQuery());
 
+/** The lot slice the detail page needs; `layout` stays unknown because jsonb is untrusted. */
+export type SlotLot = { id: string; name: string; layout: unknown };
+export type SlotWithLot = Slot & { lot: SlotLot | null };
+
 export const slotQuery = (id: string) =>
   queryOptions({
     queryKey: ["slot", id],
-    queryFn: async (): Promise<Slot | null> => {
+    queryFn: async (): Promise<SlotWithLot | null> => {
       const { data, error } = await supabase
         .from("slots")
-        .select(SLOT_COLUMNS)
+        .select(`${SLOT_COLUMNS}, lot:parking_lots(id, name, layout)`)
         .eq("id", id)
         .maybeSingle();
       if (error) throw error;
       if (!data) return null;
-      const [merged] = await withPrivate([data as unknown as Slot]);
-      return merged;
+      const [merged] = await withPrivate([data as unknown as SlotWithLot]);
+      return merged ?? null;
     },
   });
 export const useSlot = (id: string) => useQuery(slotQuery(id));
+
+/**
+ * Every placed bay of a lot, for the cinema grid. Hold columns live only here: the map and
+ * reservation embeds have no use for a five-minute advisory timestamp.
+ */
+export type LotBay = BayInput & { held_until: string | null; held_by: string | null };
+
+export const lotBaysQuery = (lotId: string | null) =>
+  queryOptions({
+    queryKey: ["lot-bays", lotId],
+    enabled: !!lotId,
+    staleTime: 15_000,
+    // Realtime is the primary path; this covers paused sockets and free-tier limits.
+    refetchInterval: 30_000,
+    queryFn: async (): Promise<LotBay[]> => {
+      if (!lotId) return [];
+      const { data, error } = await supabase
+        .from("slots")
+        .select("id, bay_row, bay_col, bay_label, status, is_available, held_until, held_by")
+        .eq("lot_id", lotId)
+        .eq("archived", false)
+        .eq("approval_status", "approved");
+      if (error) throw error;
+      const rows = (data ?? []) as unknown as Array<{
+        id: string;
+        bay_row: number | null;
+        bay_col: number | null;
+        bay_label: string | null;
+        status: "open" | "full";
+        is_available: boolean;
+        held_until: string | null;
+        held_by: string | null;
+      }>;
+      return rows.flatMap((row) => {
+        if (row.bay_row === null || row.bay_col === null) return [];
+        return [
+          {
+            id: row.id,
+            bay_row: row.bay_row,
+            bay_col: row.bay_col,
+            bay_label: row.bay_label,
+            status: row.status,
+            is_available: row.is_available,
+            held_until: row.held_until,
+            held_by: row.held_by,
+          },
+        ];
+      });
+    },
+  });
+export const useLotBays = (lotId: string | null) => useQuery(lotBaysQuery(lotId));
 
 export const mySlotsQuery = () =>
   queryOptions({

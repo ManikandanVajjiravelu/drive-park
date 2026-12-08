@@ -1,4 +1,5 @@
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Clock, Loader2, X } from "lucide-react";
+import { HoldCountdown } from "@/components/HoldCountdown";
 import type { LotLayout } from "@/types/supabase-augment";
 import {
   ENTRANCE_COMPASS,
@@ -12,8 +13,16 @@ export interface BayGridProps {
   layout: LotLayout;
   bays: readonly BayInput[];
   selectedSlotId?: string | null;
-  /** Called with the tapped bay; the caller decides whether a tap selects or deselects. */
+  /** Needed to tell the driver's own hold from another driver's. */
+  currentUserId?: string | null;
+  /** Bay currently being claimed; renders a spinner and blocks further taps. */
+  pendingSlotId?: string | null;
+  /** The driver's live five-minute hold, if any. */
+  hold?: { slotId: string; expiresAt: string } | null;
+  /** Called with the tapped bay; the caller decides whether to hold and navigate. */
   onSelectSlot?: (slotId: string) => void;
+  /** Fired once when the countdown reaches zero so the caller can refetch holds. */
+  onHoldExpired?: () => void;
   className?: string;
 }
 
@@ -34,6 +43,7 @@ const ENTRANCE_ARROW: Record<EntranceSide, typeof ArrowDown> = {
 const CELL_TONE: Record<BayState, string> = {
   available: "border-success/50 bg-success/10 text-success hover:bg-success/20",
   selected: "border-accent bg-accent text-accent-foreground ring-2 ring-accent/40",
+  held: "border-border bg-foreground/5 text-muted-foreground",
   occupied: "border-border bg-muted text-muted-foreground",
   blocked: "border-transparent bg-foreground/10 text-muted-foreground",
   missing: "border-dashed border-border bg-transparent text-muted-foreground/60",
@@ -42,6 +52,7 @@ const CELL_TONE: Record<BayState, string> = {
 const LEGEND: { state: BayState; label: string; swatch: string }[] = [
   { state: "available", label: "Available", swatch: "border-success/50 bg-success/10" },
   { state: "occupied", label: "Occupied", swatch: "border-border bg-muted" },
+  { state: "held", label: "On hold", swatch: "border-border bg-foreground/5" },
   { state: "selected", label: "Selected", swatch: "border-accent bg-accent" },
   { state: "blocked", label: "Blocked", swatch: "border-transparent bg-foreground/10" },
 ];
@@ -56,18 +67,39 @@ export function BayGrid({
   layout,
   bays,
   selectedSlotId,
+  currentUserId,
+  pendingSlotId,
+  hold,
   onSelectSlot,
+  onHoldExpired,
   className = "",
 }: BayGridProps) {
-  const cells = buildBayCells(layout, bays, selectedSlotId);
+  const cells = buildBayCells(layout, bays, { selectedId: selectedSlotId, currentUserId });
   const Arrow = ENTRANCE_ARROW[layout.entrance_side];
   const compass = ENTRANCE_COMPASS[layout.entrance_side];
+  const holdLabel = hold ? (cells.find((cell) => cell.bay?.id === hold.slotId)?.label ?? "") : "";
+  const busy = !!pendingSlotId;
 
   return (
     <section
       aria-label={`Bay map, ${layout.rows} rows by ${layout.cols} columns, entrance ${compass}`}
       className={`space-y-3 ${className}`}
     >
+      {hold && (
+        <HoldCountdown
+          expiresAt={hold.expiresAt}
+          onExpire={onHoldExpired}
+          caption="5 min bay hold"
+          note={
+            holdLabel
+              ? `Bay ${holdLabel} is held for you while you finish booking.`
+              : "A bay is held for you while you finish booking."
+          }
+          expiredNote="Your hold has ended. Tap a bay to hold it again."
+          className="mt-0"
+        />
+      )}
+
       <div className={`flex gap-3 ${DIRECTION[layout.entrance_side]}`}>
         <div className="flex shrink-0 items-center gap-1.5 self-center text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
           <Arrow className="h-4 w-4 text-primary" aria-hidden />
@@ -78,6 +110,7 @@ export function BayGrid({
           <div
             role="group"
             aria-label="Bays"
+            aria-busy={busy}
             className="grid min-w-max gap-1.5 [--bay:clamp(2.5rem,6vw,3.75rem)]"
             style={{
               gridTemplateColumns: `repeat(${layout.cols}, var(--bay))`,
@@ -86,16 +119,18 @@ export function BayGrid({
           >
             {cells.map((cell) => {
               const bayId = cell.bay?.id ?? null;
+              const pending = !!bayId && bayId === pendingSlotId;
               const interactive =
                 !!onSelectSlot &&
                 !!bayId &&
+                !busy &&
                 (cell.state === "available" || cell.state === "selected");
 
               return (
                 <button
                   key={`${cell.row}:${cell.col}`}
                   type="button"
-                  aria-label={cell.accessibleName}
+                  aria-label={pending ? `${cell.accessibleName}, holding` : cell.accessibleName}
                   aria-pressed={interactive ? cell.state === "selected" : undefined}
                   aria-disabled={!interactive}
                   tabIndex={interactive ? 0 : -1}
@@ -105,8 +140,15 @@ export function BayGrid({
                     CELL_TONE[cell.state]
                   } ${interactive ? "cursor-pointer" : "cursor-not-allowed"}`}
                 >
-                  {cell.state === "blocked" ? (
+                  {pending ? (
+                    <Loader2
+                      className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
+                      aria-hidden
+                    />
+                  ) : cell.state === "blocked" ? (
                     <X className="h-3.5 w-3.5" aria-hidden />
+                  ) : cell.state === "held" ? (
+                    <Clock className="h-3.5 w-3.5" aria-hidden />
                   ) : cell.state === "missing" ? (
                     <span aria-hidden>·</span>
                   ) : (

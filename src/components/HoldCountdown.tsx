@@ -14,6 +14,12 @@ export type HoldCountdownProps = {
   /** Called exactly once when the hold reaches zero. */
   onExpire?: () => void;
   className?: string;
+  /** Right-hand caption; defaults to the payment-hold wording. */
+  caption?: string;
+  /** Note shown while the hold is live. */
+  note?: string;
+  /** Note shown once it expires. */
+  expiredNote?: string;
 };
 
 type HoldPhase = "ok" | "warning" | "expired";
@@ -30,7 +36,14 @@ function phaseFor(remainingMs: number): HoldPhase {
  * re-renders when the hold actually expires, not sixty times a minute. The displayed
  * value is always re-derived from `expiresAt` and `Date.now()` — see src/lib/hold.ts.
  */
-export function HoldCountdown({ expiresAt, onExpire, className }: HoldCountdownProps) {
+export function HoldCountdown({
+  expiresAt,
+  onExpire,
+  className,
+  caption,
+  note,
+  expiredNote,
+}: HoldCountdownProps) {
   const expiresAtMs = useMemo(() => parseHoldExpiry(expiresAt), [expiresAt]);
   const [remainingMs, setRemainingMs] = useState(() => holdRemainingMs(expiresAtMs, Date.now()));
   const onExpireRef = useRef(onExpire);
@@ -116,13 +129,14 @@ export function HoldCountdown({ expiresAt, onExpire, className }: HoldCountdownP
           {label}
         </span>
         <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-          {expired ? "Price released" : "15 min hold"}
+          {expired ? "Released" : (caption ?? "15 min hold")}
         </span>
       </div>
       <p className="mt-0.5 text-[11px] text-muted-foreground">
         {expired
-          ? "The price is no longer held and the space may be taken. Re-check availability to book again."
-          : "Price locked — re-checked by the server when you pay."}
+          ? (expiredNote ??
+            "The price is no longer held and the space may be taken. Re-check availability to book again.")
+          : (note ?? "Price locked — re-checked by the server when you pay.")}
       </p>
       <p className="sr-only" role="status">
         {announcement}

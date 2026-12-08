@@ -4,6 +4,7 @@ import {
   bayCellState,
   buildBayCells,
   buildBayIndex,
+  holdIsActive,
   parseLotLayout,
   type BayInput,
 } from "../src/lib/bay-layout";
@@ -168,7 +169,7 @@ describe("buildBayCells", () => {
   });
 
   it("marks the selected bay and describes every state accessibly", () => {
-    const cells = buildBayCells(layout, bays, "b1");
+    const cells = buildBayCells(layout, bays, { selectedId: "b1" });
     expect(cells.find((cell) => cell.bay?.id === "b1")?.state).toBe("selected");
     expect(bayAccessibleName("blocked", "", 1, 3)).toBe("Blocked cell, row 1 column 3");
     expect(bayAccessibleName("occupied", "B1", 2, 1)).toBe("Bay B1, occupied");
@@ -176,5 +177,84 @@ describe("buildBayCells", () => {
     expect(bayAccessibleName("missing", "", 2, 2)).toBe(
       "Cell row 2 column 2, not yet mapped to a space",
     );
+  });
+});
+
+describe("advisory holds", () => {
+  const now = Date.parse("2026-12-08T10:00:00.000Z");
+  const future = "2026-12-08T10:05:00.000Z";
+  const past = "2026-12-08T09:55:00.000Z";
+  const held = (over: Partial<BayInput> = {}) =>
+    bay({ id: "h1", held_until: future, held_by: "driver-2", ...over });
+
+  it("knows when a hold is running", () => {
+    expect(holdIsActive(future, now)).toBe(true);
+    expect(holdIsActive(past, now)).toBe(false);
+    expect(holdIsActive(null, now)).toBe(false);
+    expect(holdIsActive(undefined, now)).toBe(false);
+    expect(holdIsActive("not-a-date", now)).toBe(false);
+    // The expiry instant itself is already expired.
+    expect(holdIsActive(new Date(now).toISOString(), now)).toBe(false);
+  });
+
+  it("shows another driver's active hold as held", () => {
+    expect(
+      bayCellState({ bay: held(), blocked: false, currentUserId: "driver-1", nowMs: now }),
+    ).toBe("held");
+  });
+
+  it("treats the driver's own hold as usable", () => {
+    expect(
+      bayCellState({ bay: held(), blocked: false, currentUserId: "driver-2", nowMs: now }),
+    ).toBe("available");
+  });
+
+  it("ignores an expired hold", () => {
+    expect(
+      bayCellState({
+        bay: held({ held_until: past }),
+        blocked: false,
+        currentUserId: "driver-1",
+        nowMs: now,
+      }),
+    ).toBe("available");
+  });
+
+  it("keeps held above occupied but below selected", () => {
+    expect(
+      bayCellState({
+        bay: held({ is_available: false }),
+        blocked: false,
+        currentUserId: "driver-1",
+        nowMs: now,
+      }),
+    ).toBe("held");
+    expect(
+      bayCellState({
+        bay: held(),
+        blocked: false,
+        selectedId: "h1",
+        currentUserId: "driver-1",
+        nowMs: now,
+      }),
+    ).toBe("selected");
+    // blocked still wins over a hold
+    expect(
+      bayCellState({ bay: held(), blocked: true, currentUserId: "driver-1", nowMs: now }),
+    ).toBe("blocked");
+  });
+
+  it("labels a held bay for screen readers", () => {
+    expect(bayAccessibleName("held", "A4", 1, 4)).toBe("Bay A4, on hold by another driver");
+  });
+
+  it("resolves held state through buildBayCells with an injected clock", () => {
+    const cells = buildBayCells(
+      { rows: 1, cols: 2, entrance_side: "top" },
+      [held({ bay_row: 1, bay_col: 1 }), bay({ id: "free", bay_row: 1, bay_col: 2 })],
+      { currentUserId: "driver-1", nowMs: now },
+    );
+    expect(cells[0].state).toBe("held");
+    expect(cells[1].state).toBe("available");
   });
 });

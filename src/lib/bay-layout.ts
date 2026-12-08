@@ -6,8 +6,9 @@
  * coordinate system (row 1, column 1 is the top-left cell) has exactly one definition.
  */
 import type { LotLayout } from "@/types/supabase-augment";
+import { holdRemainingMs, isHoldExpired, parseHoldExpiry } from "@/lib/hold";
 
-export type BayState = "blocked" | "missing" | "selected" | "occupied" | "available";
+export type BayState = "blocked" | "missing" | "selected" | "held" | "occupied" | "available";
 
 /** The slice of a slot the grid needs; narrower than the full Slot type on purpose. */
 export type BayInput = {
@@ -17,6 +18,9 @@ export type BayInput = {
   bay_label: string | null;
   status: "open" | "full";
   is_available: boolean;
+  /** Advisory five-minute hold (migration 0023); absent in the Phase-2 preview data. */
+  held_until?: string | null;
+  held_by?: string | null;
 };
 
 export type BayCell = {
@@ -112,18 +116,38 @@ export function buildBayIndex(bays: readonly BayInput[]): Map<string, BayInput> 
 }
 
 /**
- * Priority: blocked, then missing, then selected, then occupied, then available.
- * Selected is deliberately above occupied — a bay the driver has selected is available
- * by construction, and this keeps the selected bay clickable so it can be deselected.
+ * True while a bay's advisory hold is still running. Reuses the payment-hold clock helpers
+ * so expiry semantics (unparseable means "no hold") stay identical across both features.
+ */
+export function holdIsActive(heldUntil: string | null | undefined, nowMs: number): boolean {
+  const expiresAtMs = parseHoldExpiry(heldUntil);
+  if (expiresAtMs === null) return false;
+  return !isHoldExpired(holdRemainingMs(expiresAtMs, nowMs));
+}
+
+/**
+ * Priority: blocked, then missing, then selected, then held, then occupied, then available.
+ * Selected is deliberately above held — a bay the driver picked must stay clickable so the
+ * selection can be undone. Held sits above occupied so the reason a bay cannot be taken is
+ * visible ("on hold"), not just "unavailable".
  */
 export function bayCellState(args: {
   bay: BayInput | null;
   blocked: boolean;
   selectedId?: string | null;
+  currentUserId?: string | null;
+  nowMs?: number;
 }): BayState {
   if (args.blocked) return "blocked";
   if (!args.bay) return "missing";
   if (args.selectedId && args.bay.id === args.selectedId) return "selected";
+
+  const nowMs = args.nowMs ?? Date.now();
+  const heldByOther =
+    holdIsActive(args.bay.held_until, nowMs) &&
+    (!args.currentUserId || args.bay.held_by !== args.currentUserId);
+  if (heldByOther) return "held";
+
   if (!args.bay.is_available || args.bay.status === "full") return "occupied";
   return "available";
 }
@@ -140,6 +164,8 @@ export function bayAccessibleName(
       return `Blocked cell, ${name}`;
     case "missing":
       return `Cell ${name}, not yet mapped to a space`;
+    case "held":
+      return `Bay ${name}, on hold by another driver`;
     case "occupied":
       return `Bay ${name}, occupied`;
     case "selected":
@@ -153,10 +179,17 @@ export function bayAccessibleName(
  * Every cell of the grid in row-major order, with its state already resolved. The
  * component only renders what this returns.
  */
+export type BayCellOptions = {
+  selectedId?: string | null;
+  currentUserId?: string | null;
+  /** Injectable clock so hold expiry is testable. */
+  nowMs?: number;
+};
+
 export function buildBayCells(
   layout: LotLayout,
   bays: readonly BayInput[],
-  selectedSlotId?: string | null,
+  options: BayCellOptions = {},
 ): BayCell[] {
   const index = buildBayIndex(bays);
   const blocked = new Set((layout.blocked ?? []).map(([row, col]) => bayKey(row, col)));
@@ -166,7 +199,13 @@ export function buildBayCells(
     for (let col = 1; col <= layout.cols; col += 1) {
       const bay = index.get(bayKey(row, col)) ?? null;
       const isBlocked = blocked.has(bayKey(row, col));
-      const state = bayCellState({ bay, blocked: isBlocked, selectedId: selectedSlotId });
+      const state = bayCellState({
+        bay,
+        blocked: isBlocked,
+        selectedId: options.selectedId,
+        currentUserId: options.currentUserId,
+        nowMs: options.nowMs,
+      });
       const label = bay?.bay_label?.trim() ?? "";
       cells.push({
         row,
