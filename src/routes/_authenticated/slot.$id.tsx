@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
-import { useState, useEffect, useMemo, lazy, Suspense } from "react";
+import { useState, useEffect, useMemo, useRef, lazy, Suspense } from "react";
 import { useMap3DEnabled } from "@/lib/map3d-support";
 const Slot3DButton = lazy(() => import("@/components/Slot3DButton"));
 import {
@@ -10,6 +10,7 @@ import {
   useMyFavorites,
   useProfile,
   useSlotAvailability,
+  useLotBays,
 } from "@/lib/queries";
 import { checkWithinHours, SHORT_WEEKDAYS } from "@/lib/availability";
 import { isFullGateActive } from "@/lib/quote";
@@ -47,6 +48,9 @@ import { HoldCountdown } from "@/components/HoldCountdown";
 import { StickyCheckoutBar } from "@/components/StickyCheckoutBar";
 import { scanPassUrl } from "@/lib/scan-pass";
 import { fitMessage, fitVerdict, isFitWarning } from "@/lib/vehicle-fit";
+import { BayGrid } from "@/components/BayGrid";
+import { parseLotLayout, holdIsActive } from "@/lib/bay-layout";
+import { holdBay, releaseBay } from "@/lib/bay-holds.functions";
 
 type SlotSearch = { start?: string; length?: number; rate?: "hourly" | "daily" | "monthly" };
 
@@ -147,6 +151,85 @@ function SlotDetail() {
     };
   }, [id, qc]);
 
+  // Cinema bay grid: the lot layout plus every placed bay of that lot. The availability
+  // check needs the chosen window, debounced like the pricing preview so typing a time does
+  // not fire a request per keystroke.
+  const bayWindow = useMemo(() => {
+    const start = new Date(startTime);
+    if (Number.isNaN(start.getTime())) return { startIso: null, endIso: null };
+    const unitMs = rateType === "hourly" ? 3600e3 : rateType === "daily" ? 86400e3 : 30 * 86400e3;
+    return {
+      startIso: start.toISOString(),
+      endIso: new Date(start.getTime() + duration * unitMs).toISOString(),
+    };
+  }, [startTime, duration, rateType]);
+  const [bayWindowDebounced, setBayWindowDebounced] = useState(bayWindow);
+  useEffect(() => {
+    const t = setTimeout(() => setBayWindowDebounced(bayWindow), 400);
+    return () => clearTimeout(t);
+  }, [bayWindow]);
+
+  const { data: lotBays = [] } = useLotBays(
+    slot?.lot_id ?? null,
+    bayWindowDebounced.startIso,
+    bayWindowDebounced.endIso,
+  );
+  const layout = useMemo(() => parseLotLayout(slot?.lot?.layout), [slot?.lot?.layout]);
+  const holdBayFn = useServerFn(holdBay);
+  const releaseBayFn = useServerFn(releaseBay);
+  const [pendingBayId, setPendingBayId] = useState<string | null>(null);
+  const heldBayRef = useRef<string | null>(null);
+
+  // Only the hold on the bay being viewed drives the countdown. Without this filter a
+  // stale cached hold on the bay we just left would keep the banner alive on the new page.
+  const myHolds = useMemo(
+    () =>
+      lotBays.filter(
+        (bay) =>
+          !!myProfile?.user_id &&
+          bay.held_by === myProfile.user_id &&
+          holdIsActive(bay.held_until, Date.now()),
+      ),
+    [lotBays, myProfile?.user_id],
+  );
+  const currentHold = myHolds.find((bay) => bay.id === id) ?? null;
+  const myHold = currentHold?.held_until
+    ? { slotId: currentHold.id, expiresAt: currentHold.held_until }
+    : null;
+
+  // Adopt the hold this page owns, so leaving can always release it (the booking trigger
+  // has already cleared it after a confirmed booking, where releasing is a no-op).
+  // Any hold we own is adopted (not just the current bay's), so navigating away always
+  // releases the one we actually hold.
+  useEffect(() => {
+    const owned = currentHold ?? myHolds[0] ?? null;
+    if (owned) heldBayRef.current = owned.id;
+  }, [currentHold, myHolds]);
+
+  useEffect(() => {
+    return () => {
+      const held = heldBayRef.current;
+      if (held) void releaseBayFn({ data: { slotId: held } }).catch(() => {});
+    };
+  }, [id, releaseBayFn]);
+
+  // Live holds: another driver taking this lot updates the grid without a refresh.
+  useEffect(() => {
+    const lotId = slot?.lot_id;
+    if (!lotId) return;
+    const channel = supabase
+      .channel(`lot-bays-${lotId}`)
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "slots", filter: `lot_id=eq.${lotId}` },
+        () => qc.invalidateQueries({ queryKey: ["lot-bays", lotId] }),
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [slot?.lot_id, qc]);
+
   useEffect(() => {
     if (!vehicleId && vehicles.length) {
       setVehicleId((vehicles.find((v) => v.is_default) ?? vehicles[0]).id);
@@ -210,6 +293,37 @@ function SlotDetail() {
     : null;
   const isFull = slot.status === "full";
   const showFullGate = isFullGateActive(slot.status, new Date(startTime), new Date(nowTick));
+
+  /**
+   * Tap another bay: claim it, then continue on that bay's own page. One booking
+   * authority — this page never switches slots in place.
+   */
+  async function selectBay(nextId: string) {
+    if (nextId === id || pendingBayId) return;
+    setPendingBayId(nextId);
+    try {
+      const result = await holdBayFn({ data: { slotId: nextId } });
+      if (!result.ok) {
+        toast.error("Another driver is holding that bay");
+        qc.invalidateQueries({ queryKey: ["lot-bays", slot?.lot_id] });
+        return;
+      }
+      qc.invalidateQueries({ queryKey: ["lot-bays", slot?.lot_id] });
+      navigate({
+        to: "/slot/$id",
+        params: { id: nextId },
+        search: {
+          start: new Date(startTime).toISOString(),
+          length: duration,
+          rate: rateType,
+        },
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not hold that bay");
+    } finally {
+      setPendingBayId(null);
+    }
+  }
 
   async function toggleFav() {
     const {
@@ -379,6 +493,27 @@ function SlotDetail() {
           </div>
         </div>
       </div>
+      {!isOwner && !booked && layout && lotBays.length > 0 && (
+        <section className="px-5 pt-4">
+          <div className="mb-2 flex items-baseline justify-between gap-2">
+            <h2 className="text-sm font-bold">Pick your bay</h2>
+            <span className="text-[11px] text-muted-foreground">
+              {lotBays.length} {lotBays.length === 1 ? "bay" : "bays"} in this lot
+            </span>
+          </div>
+          <BayGrid
+            layout={layout}
+            bays={lotBays}
+            selectedSlotId={slot.id}
+            currentUserId={myProfile?.user_id ?? null}
+            pendingSlotId={pendingBayId}
+            hold={myHold}
+            onSelectSlot={selectBay}
+            onHoldExpired={() => qc.invalidateQueries({ queryKey: ["lot-bays", slot.lot_id] })}
+          />
+        </section>
+      )}
+
       {map3dEnabled && slot.full_address && (
         <Suspense fallback={null}>
           <Slot3DButton slot={slot} />

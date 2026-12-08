@@ -17,6 +17,7 @@ import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as AuthenticatedAddSlotRouteImport } from './routes/_authenticated/add-slot'
 import { Route as AuthenticatedAdminRouteRouteImport } from './routes/_authenticated/admin/route'
+import { Route as AuthenticatedBayPreviewRouteImport } from './routes/_authenticated/bay-preview'
 import { Route as AuthenticatedBookingsRouteImport } from './routes/_authenticated/bookings'
 import { Route as AuthenticatedDemandRouteImport } from './routes/_authenticated/demand'
 import { Route as AuthenticatedEarningsRouteImport } from './routes/_authenticated/earnings'
@@ -93,6 +94,11 @@ const AuthenticatedAddSlotRoute = AuthenticatedAddSlotRouteImport.update({
 const AuthenticatedAdminRouteRoute = AuthenticatedAdminRouteRouteImport.update({
   id: '/admin',
   path: '/admin',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedBayPreviewRoute = AuthenticatedBayPreviewRouteImport.update({
+  id: '/bay-preview',
+  path: '/bay-preview',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedBookingsRoute = AuthenticatedBookingsRouteImport.update({
@@ -309,6 +315,7 @@ export interface FileRoutesByFullPath {
   '/terms': typeof TermsRoute
   '/admin': typeof AuthenticatedAdminRouteRouteWithChildren
   '/add-slot': typeof AuthenticatedAddSlotRoute
+  '/bay-preview': typeof AuthenticatedBayPreviewRoute
   '/bookings': typeof AuthenticatedBookingsRoute
   '/demand': typeof AuthenticatedDemandRoute
   '/earnings': typeof AuthenticatedEarningsRoute
@@ -355,6 +362,7 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/terms': typeof TermsRoute
   '/add-slot': typeof AuthenticatedAddSlotRoute
+  '/bay-preview': typeof AuthenticatedBayPreviewRoute
   '/bookings': typeof AuthenticatedBookingsRoute
   '/demand': typeof AuthenticatedDemandRoute
   '/earnings': typeof AuthenticatedEarningsRoute
@@ -404,6 +412,7 @@ export interface FileRoutesById {
   '/terms': typeof TermsRoute
   '/_authenticated/admin': typeof AuthenticatedAdminRouteRouteWithChildren
   '/_authenticated/add-slot': typeof AuthenticatedAddSlotRoute
+  '/_authenticated/bay-preview': typeof AuthenticatedBayPreviewRoute
   '/_authenticated/bookings': typeof AuthenticatedBookingsRoute
   '/_authenticated/demand': typeof AuthenticatedDemandRoute
   '/_authenticated/earnings': typeof AuthenticatedEarningsRoute
@@ -453,6 +462,7 @@ export interface FileRouteTypes {
     | '/terms'
     | '/admin'
     | '/add-slot'
+    | '/bay-preview'
     | '/bookings'
     | '/demand'
     | '/earnings'
@@ -499,6 +509,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/terms'
     | '/add-slot'
+    | '/bay-preview'
     | '/bookings'
     | '/demand'
     | '/earnings'
@@ -547,6 +558,7 @@ export interface FileRouteTypes {
     | '/terms'
     | '/_authenticated/admin'
     | '/_authenticated/add-slot'
+    | '/_authenticated/bay-preview'
     | '/_authenticated/bookings'
     | '/_authenticated/demand'
     | '/_authenticated/earnings'
@@ -664,6 +676,13 @@ declare module '@tanstack/react-router' {
       path: '/admin'
       fullPath: '/admin'
       preLoaderRoute: typeof AuthenticatedAdminRouteRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/bay-preview': {
+      id: '/_authenticated/bay-preview'
+      path: '/bay-preview'
+      fullPath: '/bay-preview'
+      preLoaderRoute: typeof AuthenticatedBayPreviewRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/bookings': {
@@ -968,6 +987,7 @@ const AuthenticatedAdminRouteRouteWithChildren =
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedAdminRouteRoute: typeof AuthenticatedAdminRouteRouteWithChildren
   AuthenticatedAddSlotRoute: typeof AuthenticatedAddSlotRoute
+  AuthenticatedBayPreviewRoute: typeof AuthenticatedBayPreviewRoute
   AuthenticatedBookingsRoute: typeof AuthenticatedBookingsRoute
   AuthenticatedDemandRoute: typeof AuthenticatedDemandRoute
   AuthenticatedEarningsRoute: typeof AuthenticatedEarningsRoute
@@ -990,6 +1010,7 @@ interface AuthenticatedRouteRouteChildren {
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAdminRouteRoute: AuthenticatedAdminRouteRouteWithChildren,
   AuthenticatedAddSlotRoute: AuthenticatedAddSlotRoute,
+  AuthenticatedBayPreviewRoute: AuthenticatedBayPreviewRoute,
   AuthenticatedBookingsRoute: AuthenticatedBookingsRoute,
   AuthenticatedDemandRoute: AuthenticatedDemandRoute,
   AuthenticatedEarningsRoute: AuthenticatedEarningsRoute,
@@ -1047,4 +1068,3 @@ declare module '@tanstack/react-start' {
     config: Awaited<ReturnType<typeof startInstance.getOptions>>
   }
 }
-
