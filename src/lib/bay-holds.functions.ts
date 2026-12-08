@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { callRpc } from "@/lib/supabase-rpc";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -10,17 +10,6 @@ function slotIdOf(input: unknown): { slotId: string } {
     throw new Error("A valid slotId is required");
   }
   return { slotId };
-}
-
-/**
- * The generated Database types predate migration 0023, so the typed client does not know
- * hold_bay/release_bay. This narrow adapter keeps the call sites typed without `any`.
- */
-type RpcResult = { data: unknown; error: { message: string } | null };
-type UntypedRpc = (fn: string, args: Record<string, unknown>) => Promise<RpcResult>;
-
-function rpc(client: SupabaseClient): UntypedRpc {
-  return client.rpc as unknown as UntypedRpc;
 }
 
 /**
@@ -39,7 +28,7 @@ export const holdBay = createServerFn({ method: "POST" })
     }): Promise<
       { ok: true; heldUntil: string } | { ok: false; reason: "taken" | "unavailable" }
     > => {
-      const { data: heldUntil, error } = await rpc(context.supabase)("hold_bay", {
+      const { data: heldUntil, error } = await callRpc(context.supabase, "hold_bay", {
         _slot_id: data.slotId,
       });
       if (error) throw new Error(error.message);
@@ -59,7 +48,7 @@ export const releaseBay = createServerFn({ method: "POST" })
   .inputValidator(slotIdOf)
   .handler(async ({ data, context }): Promise<{ ok: true }> => {
     try {
-      await rpc(context.supabase)("release_bay", { _slot_id: data.slotId });
+      await callRpc(context.supabase, "release_bay", { _slot_id: data.slotId });
     } catch {
       // A hold expires on its own; failing to release it is harmless.
     }
