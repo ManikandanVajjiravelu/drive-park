@@ -42,8 +42,8 @@ const ENTRANCE_ARROW: Record<EntranceSide, typeof ArrowDown> = {
 
 const CELL_TONE: Record<BayState, string> = {
   available:
-    "bg-white border-2 border-emerald-500 text-emerald-700 font-medium hover:bg-emerald-50 shadow-sm dark:border-emerald-400 dark:text-emerald-300 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/40",
-  selected: "bg-[#FFD400] border-2 border-[#FFD400] text-black font-bold shadow-md scale-105 z-10",
+    "bg-white border-2 border-emerald-500 text-emerald-700 font-medium shadow-sm [@media(hover:hover)]:hover:bg-emerald-50 dark:border-emerald-400 dark:text-emerald-300 dark:bg-emerald-950/40 dark:[@media(hover:hover)]:hover:bg-emerald-900/40",
+  selected: "bg-[#FFD400] border-2 border-[#FFD400] text-black font-bold shadow-md z-10",
   held: "bg-amber-100 border-2 border-amber-400 text-amber-800 font-medium opacity-80 cursor-not-allowed dark:bg-amber-900/40 dark:text-amber-200 dark:border-amber-500",
   occupied:
     "bg-slate-200 border-2 border-slate-200 text-slate-400 cursor-not-allowed dark:bg-slate-700 dark:border-slate-600 dark:text-slate-300",
@@ -144,24 +144,33 @@ export function BayGrid({
                   tabIndex={interactive ? 0 : -1}
                   onClick={interactive && bayId ? () => onSelectSlot?.(bayId) : undefined}
                   style={{ gridColumnStart: cell.col, gridRowStart: cell.row }}
-                  className={`flex h-[var(--bay)] w-[var(--bay)] items-center justify-center rounded-lg text-[10px] leading-none transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
+                  className={`relative flex h-[var(--bay)] w-[var(--bay)] items-center justify-center overflow-hidden rounded-lg text-[10px] leading-none transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
                     CELL_TONE[cell.state]
                   } ${interactive ? "cursor-pointer" : "cursor-not-allowed"}`}
                 >
-                  {pending ? (
-                    <Loader2
-                      className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
+                  {cell.state === "occupied" && (
+                    // Diagonal hatch: occupied bays stay distinguishable without colour.
+                    <span
                       aria-hidden
+                      className="pointer-events-none absolute inset-0 rounded-lg [background-image:repeating-linear-gradient(135deg,transparent_0_4px,rgba(100,116,139,0.3)_4px_5px)]"
                     />
-                  ) : cell.state === "blocked" ? (
-                    <X className="h-3.5 w-3.5" aria-hidden />
-                  ) : cell.state === "held" ? (
-                    <Clock className="h-3.5 w-3.5" aria-hidden />
-                  ) : cell.state === "missing" ? (
-                    <span aria-hidden>·</span>
-                  ) : (
-                    <span aria-hidden>{cell.label}</span>
                   )}
+                  <span className="relative">
+                    {pending ? (
+                      <Loader2
+                        className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
+                        aria-hidden
+                      />
+                    ) : cell.state === "blocked" ? (
+                      <X className="h-3.5 w-3.5" aria-hidden />
+                    ) : cell.state === "held" ? (
+                      <Clock className="h-3.5 w-3.5" aria-hidden />
+                    ) : cell.state === "missing" ? (
+                      <span aria-hidden>·</span>
+                    ) : (
+                      <span aria-hidden>{cell.label}</span>
+                    )}
+                  </span>
                 </button>
               );
             })}
