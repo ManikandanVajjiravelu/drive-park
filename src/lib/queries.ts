@@ -2,6 +2,9 @@ import { queryOptions, useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 import type { BayInput } from "@/lib/bay-layout";
+import type { QuoteReason } from "@/lib/quote";
+import { checkWithinHours } from "@/lib/availability";
+import { callRpc } from "@/lib/supabase-rpc";
 
 export type Profile = {
   id: string;
@@ -300,17 +303,35 @@ export const useSlot = (id: string) => useQuery(slotQuery(id));
  * Every placed bay of a lot, for the cinema grid. Hold columns live only here: the map and
  * reservation embeds have no use for a five-minute advisory timestamp.
  */
-export type LotBay = BayInput & { held_until: string | null; held_by: string | null };
+export type LotBay = BayInput & {
+  held_until: string | null;
+  held_by: string | null;
+  /** Why the bay cannot be taken for the requested window; "ok" when it can. */
+  reason: QuoteReason;
+};
 
-export const lotBaysQuery = (lotId: string | null) =>
+/**
+ * Bays of a lot for one booking window.
+ *
+ * Availability is not a slot column: it comes from reservations, which a driver cannot read
+ * under RLS, so `lot_bay_availability()` (security definer) answers it per bay. Weekly
+ * opening hours are applied here instead of in SQL, because the IST-aware overnight/closed
+ * logic already exists in `checkWithinHours()`.
+ */
+export const lotBaysQuery = (
+  lotId: string | null,
+  startIso: string | null,
+  endIso: string | null,
+) =>
   queryOptions({
-    queryKey: ["lot-bays", lotId],
-    enabled: !!lotId,
+    queryKey: ["lot-bays", lotId, startIso, endIso],
+    enabled: !!lotId && !!startIso && !!endIso,
     staleTime: 15_000,
     // Realtime is the primary path; this covers paused sockets and free-tier limits.
     refetchInterval: 30_000,
     queryFn: async (): Promise<LotBay[]> => {
-      if (!lotId) return [];
+      if (!lotId || !startIso || !endIso) return [];
+
       const { data, error } = await supabase
         .from("slots")
         .select("id, bay_row, bay_col, bay_label, status, is_available, held_until, held_by")
@@ -318,6 +339,7 @@ export const lotBaysQuery = (lotId: string | null) =>
         .eq("archived", false)
         .eq("approval_status", "approved");
       if (error) throw error;
+
       const rows = (data ?? []) as unknown as Array<{
         id: string;
         bay_row: number | null;
@@ -328,24 +350,80 @@ export const lotBaysQuery = (lotId: string | null) =>
         held_until: string | null;
         held_by: string | null;
       }>;
-      return rows.flatMap((row) => {
-        if (row.bay_row === null || row.bay_col === null) return [];
-        return [
-          {
-            id: row.id,
-            bay_row: row.bay_row,
-            bay_col: row.bay_col,
-            bay_label: row.bay_label,
-            status: row.status,
-            is_available: row.is_available,
-            held_until: row.held_until,
-            held_by: row.held_by,
-          },
-        ];
+
+      const placed = rows.filter(
+        (row): row is typeof row & { bay_row: number; bay_col: number } =>
+          row.bay_row !== null && row.bay_col !== null,
+      );
+      if (placed.length === 0) return [];
+
+      const [availability, hours] = await Promise.all([
+        callRpc(supabase, "lot_bay_availability", {
+          _lot_id: lotId,
+          _start: startIso,
+          _end: endIso,
+        }),
+        supabase
+          .from("slot_availability")
+          .select("id, slot_id, weekday, open_time, close_time, closed")
+          .in(
+            "slot_id",
+            placed.map((row) => row.id),
+          ),
+      ]);
+
+      const bySlot = new Map<string, { available: boolean; reason: QuoteReason }>();
+      if (!availability.error && Array.isArray(availability.data)) {
+        for (const entry of availability.data as Array<{
+          slot_id?: unknown;
+          available?: unknown;
+          reason?: unknown;
+        }>) {
+          if (typeof entry.slot_id !== "string") continue;
+          bySlot.set(entry.slot_id, {
+            available: entry.available === true,
+            reason: typeof entry.reason === "string" ? (entry.reason as QuoteReason) : "booked",
+          });
+        }
+      }
+
+      const hoursBySlot = new Map<string, SlotAvailability[]>();
+      for (const row of (hours.data ?? []) as unknown as SlotAvailability[]) {
+        const list = hoursBySlot.get(row.slot_id) ?? [];
+        list.push(row);
+        hoursBySlot.set(row.slot_id, list);
+      }
+
+      const start = new Date(startIso);
+      const end = new Date(endIso);
+
+      return placed.map((row) => {
+        const rpc = bySlot.get(row.id);
+        // If the RPC failed (migration missing, permission), keep the old flag behaviour
+        // instead of showing every bay as taken.
+        const base: { available: boolean; reason: QuoteReason } = availability.error
+          ? { available: row.is_available, reason: row.is_available ? "ok" : "unavailable" }
+          : (rpc ?? { available: false, reason: "unavailable" });
+
+        const closed = checkWithinHours(hoursBySlot.get(row.id) ?? [], start, end);
+        const available = base.available && !closed;
+
+        return {
+          id: row.id,
+          bay_row: row.bay_row,
+          bay_col: row.bay_col,
+          bay_label: row.bay_label,
+          status: available ? ("open" as const) : ("full" as const),
+          is_available: available,
+          held_until: row.held_until,
+          held_by: row.held_by,
+          reason: closed ? ("closed" as const) : base.reason,
+        };
       });
     },
   });
-export const useLotBays = (lotId: string | null) => useQuery(lotBaysQuery(lotId));
+export const useLotBays = (lotId: string | null, startIso: string | null, endIso: string | null) =>
+  useQuery(lotBaysQuery(lotId, startIso, endIso));
 
 export const mySlotsQuery = () =>
   queryOptions({

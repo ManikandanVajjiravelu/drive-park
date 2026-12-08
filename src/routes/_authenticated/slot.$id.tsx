@@ -151,8 +151,29 @@ function SlotDetail() {
     };
   }, [id, qc]);
 
-  // Cinema bay grid: the lot layout plus every placed bay of that lot.
-  const { data: lotBays = [] } = useLotBays(slot?.lot_id ?? null);
+  // Cinema bay grid: the lot layout plus every placed bay of that lot. The availability
+  // check needs the chosen window, debounced like the pricing preview so typing a time does
+  // not fire a request per keystroke.
+  const bayWindow = useMemo(() => {
+    const start = new Date(startTime);
+    if (Number.isNaN(start.getTime())) return { startIso: null, endIso: null };
+    const unitMs = rateType === "hourly" ? 3600e3 : rateType === "daily" ? 86400e3 : 30 * 86400e3;
+    return {
+      startIso: start.toISOString(),
+      endIso: new Date(start.getTime() + duration * unitMs).toISOString(),
+    };
+  }, [startTime, duration, rateType]);
+  const [bayWindowDebounced, setBayWindowDebounced] = useState(bayWindow);
+  useEffect(() => {
+    const t = setTimeout(() => setBayWindowDebounced(bayWindow), 400);
+    return () => clearTimeout(t);
+  }, [bayWindow]);
+
+  const { data: lotBays = [] } = useLotBays(
+    slot?.lot_id ?? null,
+    bayWindowDebounced.startIso,
+    bayWindowDebounced.endIso,
+  );
   const layout = useMemo(() => parseLotLayout(slot?.lot?.layout), [slot?.lot?.layout]);
   const holdBayFn = useServerFn(holdBay);
   const releaseBayFn = useServerFn(releaseBay);

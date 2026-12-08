@@ -248,6 +248,17 @@ describe("advisory holds", () => {
     expect(bayAccessibleName("held", "A4", 1, 4)).toBe("Bay A4, on hold by another driver");
   });
 
+  it("explains why an occupied bay is unavailable", () => {
+    expect(bayAccessibleName("occupied", "A2", 1, 2, "booked")).toBe(
+      "Bay A2, booked for this time",
+    );
+    expect(bayAccessibleName("occupied", "A3", 1, 3, "closed")).toBe(
+      "Bay A3, closed for this time",
+    );
+    expect(bayAccessibleName("occupied", "A4", 1, 4, "past")).toBe("Bay A4, start time has passed");
+    expect(bayAccessibleName("occupied", "A5", 1, 5)).toBe("Bay A5, occupied");
+  });
+
   it("resolves held state through buildBayCells with an injected clock", () => {
     const cells = buildBayCells(
       { rows: 1, cols: 2, entrance_side: "top" },

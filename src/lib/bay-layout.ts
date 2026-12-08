@@ -6,6 +6,7 @@
  * coordinate system (row 1, column 1 is the top-left cell) has exactly one definition.
  */
 import type { LotLayout } from "@/types/supabase-augment";
+import type { QuoteReason } from "@/lib/quote";
 import { holdRemainingMs, isHoldExpired, parseHoldExpiry } from "@/lib/hold";
 
 export type BayState = "blocked" | "missing" | "selected" | "held" | "occupied" | "available";
@@ -21,6 +22,8 @@ export type BayInput = {
   /** Advisory five-minute hold (migration 0023); absent in the Phase-2 preview data. */
   held_until?: string | null;
   held_by?: string | null;
+  /** Why the bay is unavailable for the chosen window (from lot_bay_availability). */
+  reason?: QuoteReason;
 };
 
 export type BayCell = {
@@ -157,6 +160,7 @@ export function bayAccessibleName(
   label: string,
   row: number,
   col: number,
+  reason?: QuoteReason,
 ): string {
   const name = label || `row ${row} column ${col}`;
   switch (state) {
@@ -167,6 +171,9 @@ export function bayAccessibleName(
     case "held":
       return `Bay ${name}, on hold by another driver`;
     case "occupied":
+      if (reason === "booked") return `Bay ${name}, booked for this time`;
+      if (reason === "closed") return `Bay ${name}, closed for this time`;
+      if (reason === "past") return `Bay ${name}, start time has passed`;
       return `Bay ${name}, occupied`;
     case "selected":
       return `Bay ${name}, selected`;
@@ -213,7 +220,7 @@ export function buildBayCells(
         state,
         bay,
         label,
-        accessibleName: bayAccessibleName(state, label, row, col),
+        accessibleName: bayAccessibleName(state, label, row, col, bay?.reason),
       });
     }
   }
