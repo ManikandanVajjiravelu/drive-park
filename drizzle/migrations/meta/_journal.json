@@ -169,6 +169,13 @@
       "when": 1791820000000,
       "tag": "0023_bay_holds",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1791830000000,
+      "tag": "0024_lot_bay_availability",
+      "breakpoints": true
     }
   ]
 }
