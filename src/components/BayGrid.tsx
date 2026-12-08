@@ -41,20 +41,28 @@ const ENTRANCE_ARROW: Record<EntranceSide, typeof ArrowDown> = {
 };
 
 const CELL_TONE: Record<BayState, string> = {
-  available: "border-success/50 bg-success/10 text-success hover:bg-success/20",
-  selected: "border-accent bg-accent text-accent-foreground ring-2 ring-accent/40",
-  held: "border-border bg-foreground/5 text-muted-foreground",
-  occupied: "border-border bg-muted text-muted-foreground",
-  blocked: "border-transparent bg-foreground/10 text-muted-foreground",
-  missing: "border-dashed border-border bg-transparent text-muted-foreground/60",
+  available:
+    "bg-white border-2 border-emerald-500 text-emerald-700 font-medium hover:bg-emerald-50 shadow-sm dark:border-emerald-400 dark:text-emerald-300 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/40",
+  selected: "bg-[#FFD400] border-2 border-[#FFD400] text-black font-bold shadow-md scale-105 z-10",
+  held: "bg-amber-100 border-2 border-amber-400 text-amber-800 font-medium opacity-80 cursor-not-allowed dark:bg-amber-900/40 dark:text-amber-200 dark:border-amber-500",
+  occupied:
+    "bg-slate-200 border-2 border-slate-200 text-slate-400 cursor-not-allowed dark:bg-slate-700 dark:border-slate-600 dark:text-slate-300",
+  blocked:
+    "bg-slate-700 border-2 border-slate-700 text-white cursor-not-allowed dark:bg-slate-600 dark:border-slate-500",
+  missing: "border-2 border-dashed border-slate-300 bg-transparent text-slate-400",
 };
 
 const LEGEND: { state: BayState; label: string; swatch: string }[] = [
-  { state: "available", label: "Available", swatch: "border-success/50 bg-success/10" },
-  { state: "occupied", label: "Occupied", swatch: "border-border bg-muted" },
-  { state: "held", label: "On hold", swatch: "border-border bg-foreground/5" },
-  { state: "selected", label: "Selected", swatch: "border-accent bg-accent" },
-  { state: "blocked", label: "Blocked", swatch: "border-transparent bg-foreground/10" },
+  { state: "available", label: "Available", swatch: "bg-white border-2 border-emerald-500" },
+  { state: "occupied", label: "Occupied", swatch: "bg-slate-200 border-2 border-slate-200" },
+  { state: "held", label: "On hold", swatch: "bg-amber-100 border-2 border-amber-400" },
+  { state: "selected", label: "Selected", swatch: "bg-[#FFD400] border-2 border-[#FFD400]" },
+  { state: "blocked", label: "Blocked", swatch: "bg-slate-700 border-2 border-slate-700" },
+  {
+    state: "missing",
+    label: "Not mapped",
+    swatch: "border-2 border-dashed border-slate-300 bg-transparent",
+  },
 ];
 
 /**
@@ -136,7 +144,7 @@ export function BayGrid({
                   tabIndex={interactive ? 0 : -1}
                   onClick={interactive && bayId ? () => onSelectSlot?.(bayId) : undefined}
                   style={{ gridColumnStart: cell.col, gridRowStart: cell.row }}
-                  className={`flex h-[var(--bay)] w-[var(--bay)] items-center justify-center rounded-lg border text-[10px] font-bold leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
+                  className={`flex h-[var(--bay)] w-[var(--bay)] items-center justify-center rounded-lg text-[10px] leading-none transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
                     CELL_TONE[cell.state]
                   } ${interactive ? "cursor-pointer" : "cursor-not-allowed"}`}
                 >
@@ -161,17 +169,13 @@ export function BayGrid({
         </div>
       </div>
 
-      <ul className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-semibold text-muted-foreground">
+      <ul className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-semibold text-foreground/80">
         {LEGEND.map((item) => (
-          <li key={item.state} className="flex items-center gap-1.5">
-            <span className={`h-3 w-3 rounded border ${item.swatch}`} aria-hidden />
+          <li key={item.state} className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className={`h-3.5 w-3.5 shrink-0 rounded ${item.swatch}`} aria-hidden />
             {item.label}
           </li>
         ))}
-        <li className="flex items-center gap-1.5">
-          <span className="h-3 w-3 rounded border border-dashed border-border" aria-hidden />
-          Not mapped
-        </li>
       </ul>
     </section>
   );
