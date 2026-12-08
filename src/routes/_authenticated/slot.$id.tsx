@@ -180,21 +180,31 @@ function SlotDetail() {
   const [pendingBayId, setPendingBayId] = useState<string | null>(null);
   const heldBayRef = useRef<string | null>(null);
 
-  const myHold = useMemo(() => {
-    const mine = lotBays.find(
-      (bay) =>
-        !!myProfile?.user_id &&
-        bay.held_by === myProfile.user_id &&
-        holdIsActive(bay.held_until, Date.now()),
-    );
-    return mine?.held_until ? { slotId: mine.id, expiresAt: mine.held_until } : null;
-  }, [lotBays, myProfile?.user_id]);
+  // Only the hold on the bay being viewed drives the countdown. Without this filter a
+  // stale cached hold on the bay we just left would keep the banner alive on the new page.
+  const myHolds = useMemo(
+    () =>
+      lotBays.filter(
+        (bay) =>
+          !!myProfile?.user_id &&
+          bay.held_by === myProfile.user_id &&
+          holdIsActive(bay.held_until, Date.now()),
+      ),
+    [lotBays, myProfile?.user_id],
+  );
+  const currentHold = myHolds.find((bay) => bay.id === id) ?? null;
+  const myHold = currentHold?.held_until
+    ? { slotId: currentHold.id, expiresAt: currentHold.held_until }
+    : null;
 
   // Adopt the hold this page owns, so leaving can always release it (the booking trigger
   // has already cleared it after a confirmed booking, where releasing is a no-op).
+  // Any hold we own is adopted (not just the current bay's), so navigating away always
+  // releases the one we actually hold.
   useEffect(() => {
-    if (myHold) heldBayRef.current = myHold.slotId;
-  }, [myHold]);
+    const owned = currentHold ?? myHolds[0] ?? null;
+    if (owned) heldBayRef.current = owned.id;
+  }, [currentHold, myHolds]);
 
   useEffect(() => {
     return () => {
