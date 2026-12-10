@@ -30,26 +30,39 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
   };
 }
 
-function createSupabaseClient() {
-  // Use import.meta.env for client-side (Vite build-time replacement)
-  // Fall back to process.env for SSR (server-side rendering)
-  const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
-  const SUPABASE_PUBLISHABLE_KEY =
-    import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY;
+// Inert config, used only when the build has no Supabase variables. Requests then fail
+// as ordinary request errors instead of throwing while this module is being imported.
+const UNCONFIGURED_URL = "http://127.0.0.1:54321";
+const UNCONFIGURED_KEY = "public-anon-key";
 
-  if (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY) {
+function createSupabaseClient() {
+  // `import.meta.env.VITE_*` is inlined by Vite into the client bundle; the process.env
+  // fallbacks cover the SSR pass, where this same module also runs.
+  const SUPABASE_URL =
+    import.meta.env.VITE_SUPABASE_URL || process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
+  const SUPABASE_KEY =
+    import.meta.env.VITE_SUPABASE_ANON_KEY ||
+    import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.SUPABASE_ANON_KEY;
+
+  // Page data comes from server functions, so a missing browser key must never surface to
+  // the user as a banner: warn once in the console and keep the app rendering.
+  if (!SUPABASE_URL || !SUPABASE_KEY) {
     const missing = [
-      ...(!SUPABASE_URL ? ["SUPABASE_URL"] : []),
-      ...(!SUPABASE_PUBLISHABLE_KEY ? ["SUPABASE_PUBLISHABLE_KEY"] : []),
+      ...(!SUPABASE_URL ? ["VITE_SUPABASE_URL"] : []),
+      ...(!SUPABASE_KEY ? ["VITE_SUPABASE_ANON_KEY"] : []),
     ];
-    const message = `Missing Supabase environment variable(s): ${missing.join(", ")}. Connect Supabase in Lovable Cloud.`;
-    console.error(`[Supabase] ${message}`);
-    throw new Error(message);
+    console.warn(`[Supabase] ${missing.join(", ")} not set — browser-side calls are disabled.`);
   }
 
-  return createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+  const supabaseUrl = SUPABASE_URL || UNCONFIGURED_URL;
+  const supabaseKey = SUPABASE_KEY || UNCONFIGURED_KEY;
+
+  return createClient<Database>(supabaseUrl, supabaseKey, {
     global: {
-      fetch: createSupabaseFetch(SUPABASE_PUBLISHABLE_KEY),
+      fetch: createSupabaseFetch(supabaseKey),
     },
     auth: {
       storage: brokeredPreviewStorage(),
