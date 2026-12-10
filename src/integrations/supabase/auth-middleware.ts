@@ -31,6 +31,10 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
   };
 }
 
+// Warn once per process: this middleware runs on every server-function call, and a
+// misconfigured deployment should not flood the Worker log.
+let warnedMissingEnv = false;
+
 export const requireSupabaseAuth = createMiddleware({ type: "function" }).server(
   async ({ next }) => {
     const SUPABASE_URL = process.env.SUPABASE_URL;
@@ -41,10 +45,18 @@ export const requireSupabaseAuth = createMiddleware({ type: "function" }).server
         ...(!SUPABASE_URL ? ["SUPABASE_URL"] : []),
         ...(!SUPABASE_PUBLISHABLE_KEY ? ["SUPABASE_PUBLISHABLE_KEY"] : []),
       ];
-      const message = `Missing Supabase environment variable(s): ${missing.join(", ")}.`;
-      console.error(`[Supabase] ${message}`);
-      throw new Error(message);
+      if (!warnedMissingEnv) {
+        console.warn(`[Supabase Server] Missing env vars: ${missing.join(", ")}`);
+        warnedMissingEnv = true;
+      }
     }
+
+    // Inert placeholders keep the middleware constructible; the token check below still
+    // rejects every request, so a misconfigured deployment fails closed, not open.
+    const UNCONFIGURED_URL = "http://127.0.0.1:54321";
+    const UNCONFIGURED_KEY = "public-anon-key";
+    const supabaseUrl = SUPABASE_URL ?? UNCONFIGURED_URL;
+    const supabaseKey = SUPABASE_PUBLISHABLE_KEY ?? UNCONFIGURED_KEY;
 
     const request = getRequest();
 
@@ -71,9 +83,9 @@ export const requireSupabaseAuth = createMiddleware({ type: "function" }).server
       throw new Error("Unauthorized: Invalid token");
     }
 
-    const supabase = createClient<Database>(SUPABASE_URL!, SUPABASE_PUBLISHABLE_KEY!, {
+    const supabase = createClient<Database>(supabaseUrl, supabaseKey, {
       global: {
-        fetch: createSupabaseFetch(SUPABASE_PUBLISHABLE_KEY!),
+        fetch: createSupabaseFetch(supabaseKey),
         headers: {
           Authorization: `Bearer ${token}`,
         },

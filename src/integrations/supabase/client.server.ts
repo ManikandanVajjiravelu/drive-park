@@ -32,6 +32,11 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
   };
 }
 
+// Inert config, used only when the worker has no Supabase variables. Requests then fail
+// as ordinary request errors instead of crashing the whole SSR handler at first use.
+const UNCONFIGURED_URL = "http://127.0.0.1:54321";
+const UNCONFIGURED_SERVICE_KEY = "public-anon-key";
+
 function createSupabaseAdminClient() {
   const SUPABASE_URL = process.env.SUPABASE_URL;
   const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -41,14 +46,15 @@ function createSupabaseAdminClient() {
       ...(!SUPABASE_URL ? ["SUPABASE_URL"] : []),
       ...(!SUPABASE_SERVICE_ROLE_KEY ? ["SUPABASE_SERVICE_ROLE_KEY"] : []),
     ];
-    const message = `Missing Supabase environment variable(s): ${missing.join(", ")}.`;
-    console.error(`[Supabase] ${message}`);
-    throw new Error(message);
+    console.warn(`[Supabase Server] Missing env vars: ${missing.join(", ")}`);
   }
 
-  return createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+  const supabaseUrl = SUPABASE_URL ?? UNCONFIGURED_URL;
+  const supabaseServiceKey = SUPABASE_SERVICE_ROLE_KEY ?? UNCONFIGURED_SERVICE_KEY;
+
+  return createClient<Database>(supabaseUrl, supabaseServiceKey, {
     global: {
-      fetch: createSupabaseFetch(SUPABASE_SERVICE_ROLE_KEY),
+      fetch: createSupabaseFetch(supabaseServiceKey),
     },
     auth: {
       storage: undefined,
