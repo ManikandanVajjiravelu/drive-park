@@ -1,4 +1,4 @@
-import path from "node:path";
+﻿import path from "node:path";
 import { defineConfig, loadEnv } from "vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import tailwindcss from "@tailwindcss/vite";
@@ -30,7 +30,7 @@ export default defineConfig(({ command, mode }) => {
           esbuild: { keepNames: true },
         }
       : {}),
-    // Native CSS pipeline (nesting, color-mix) — keep parity with the previous config.
+    // Native CSS pipeline (nesting, color-mix) â€” keep parity with the previous config.
     css: { transformer: "lightningcss" },
     resolve: {
       alias: {
@@ -76,11 +76,12 @@ export default defineConfig(({ command, mode }) => {
         server: { entry: "server" },
       }),
       // Build only: bundle the SSR server for Cloudflare Workers (matches the
-      // deployment target — wrangler.json with the ASSETS binding for .output/public).
+      // deployment target â€” wrangler.json with the ASSETS binding for .output/public).
       ...(command === "build"
         ? [
             nitro({
               preset: "cloudflare-module",
+              compatibilityDate: "2024-11-01",
               cloudflare: { nodeCompat: true, deployConfig: true },
             }),
           ]
