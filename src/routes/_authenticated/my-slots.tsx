@@ -5,11 +5,17 @@ import { FULL_FLAG_WINDOW_HOURS } from "@/lib/quote";
 import { supabase } from "@/integrations/supabase/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Plus, DollarSign, Pencil, Trash2, Clock } from "lucide-react";
+import { Plus, DollarSign, Pencil, Trash2, Clock, MapPin } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState, ErrorState } from "@/components/ui/states";
 
 export const Route = createFileRoute("/_authenticated/my-slots")({
   component: MySlots,
 });
+
+/** Card lift on pointer devices only; transform + shadow, never layout properties. */
+const CARD_INTERACTION =
+  "transition-[transform,box-shadow] duration-200 ease-out [@media(hover:hover)]:hover:-translate-y-1 [@media(hover:hover)]:hover:shadow-md motion-reduce:transition-none motion-reduce:hover:translate-y-0";
 
 function MySlots() {
   const { data: slots = [], isLoading, isError, error, refetch } = useMySlots();
@@ -59,19 +65,19 @@ function MySlots() {
     qc.invalidateQueries({ queryKey: ["slots"] });
   }
 
-  if (isLoading) return <div className="p-6 text-sm text-muted-foreground">Loading…</div>;
+  if (isLoading) return <OwnerSlotsSkeleton />;
+
   if (isError)
     return (
-      <div className="p-6 text-center space-y-3">
-        <p className="text-sm text-destructive">
-          Couldn't load your slots. {error instanceof Error ? error.message : ""}
-        </p>
-        <button
-          onClick={() => refetch()}
-          className="rounded-xl bg-primary px-4 py-2 text-sm font-bold text-primary-foreground"
-        >
-          Retry
-        </button>
+      <div className="pb-24">
+        <SlotsHeader />
+        <div className="px-4 py-6">
+          <ErrorState
+            title="Couldn't load your spaces"
+            message={error instanceof Error ? error.message : null}
+            onRetry={() => refetch()}
+          />
+        </div>
       </div>
     );
 
@@ -80,38 +86,18 @@ function MySlots() {
 
   return (
     <div className="pb-24">
-      <div className="bg-[var(--surface-dark)] text-white px-5 pt-8 pb-4 flex items-center justify-between">
-        <h1 className="text-2xl font-black">My Slots</h1>
-        <div className="flex gap-2 items-center">
-          <ThemeQuickToggle className="bg-white/10 text-white" />
-
-          <Link
-            aria-label="Earnings"
-            to="/earnings"
-            className="rounded-full bg-white/10 text-white w-10 h-10 grid place-items-center"
-          >
-            <DollarSign className="w-5 h-5" />
-          </Link>
-          <Link
-            aria-label="Add a slot"
-            to="/add-slot"
-            className="rounded-full bg-primary text-primary-foreground w-10 h-10 grid place-items-center"
-          >
-            <Plus className="w-5 h-5" />
-          </Link>
-        </div>
-      </div>
+      <SlotsHeader />
       <div className="grid grid-cols-1 gap-4 px-4 py-4 md:grid-cols-2 lg:grid-cols-3 lg:gap-6 lg:px-8 lg:py-6">
         {active.map((s) => (
           <div
             key={s.id}
-            className="h-full overflow-hidden rounded-2xl border border-border bg-card transition-[transform,box-shadow] duration-200 ease-out lg:[@media(hover:hover)]:hover:-translate-y-1 lg:[@media(hover:hover)]:hover:shadow-lg"
+            className={`h-full overflow-hidden rounded-2xl border border-border bg-card ${CARD_INTERACTION}`}
           >
             {s.photos[0] && <img src={s.photos[0]} className="w-full h-32 object-cover" alt="" />}
             <div className="p-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="font-bold truncate">{s.name}</div>
+                  <div className="font-bold tracking-tight truncate">{s.name}</div>
                   <div className="text-xs text-muted-foreground truncate">{s.approx_area}</div>
                 </div>
                 <ApprovalBadge status={s.approval_status} />
@@ -130,12 +116,16 @@ function MySlots() {
                 <button
                   onClick={() => toggle(s.id, s.status)}
                   aria-pressed={s.status === "open"}
-                  className={`shrink-0 text-xs font-bold px-3 py-2 rounded-full ${s.status === "open" ? "bg-primary text-primary-foreground" : "bg-foreground text-background"}`}
+                  className={`pressable min-h-11 shrink-0 rounded-full px-3 text-xs font-bold transition-colors ${
+                    s.status === "open"
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-foreground text-background"
+                  }`}
                 >
                   {s.status === "open" ? "Accepting bookings" : "Marked full"}
                 </button>
                 {openCount(s.id) > 0 && (
-                  <span className="text-xs text-muted-foreground">
+                  <span className="text-xs font-semibold tabular-nums text-muted-foreground">
                     {openCount(s.id)} upcoming/active
                   </span>
                 )}
@@ -144,14 +134,21 @@ function MySlots() {
                 Marking full blocks bookings that start within the next {FULL_FLAG_WINDOW_HOURS}{" "}
                 hours. Later times stay bookable.
               </p>
-              <div className="mt-2 text-xs text-muted-foreground">
-                ₹{s.hourly_rate}/hr · ₹{s.daily_rate}/day · ₹{s.monthly_rate}/mo
+              <div className="mt-2 flex flex-wrap items-baseline gap-x-1.5 text-xs text-muted-foreground">
+                <span className="font-black tabular-nums text-primary">₹{s.hourly_rate}</span>
+                <span>/hr</span>
+                <span className="ml-1 font-bold tabular-nums text-foreground">₹{s.daily_rate}</span>
+                <span>/day</span>
+                <span className="ml-1 font-bold tabular-nums text-foreground">
+                  ₹{s.monthly_rate}
+                </span>
+                <span>/mo</span>
               </div>
               <div className="mt-3 grid grid-cols-3 gap-2">
                 <Link
                   to="/edit-slot/$id"
                   params={{ id: s.id }}
-                  className="rounded-xl border border-border py-2 text-xs font-semibold flex items-center justify-center gap-1"
+                  className="pressable flex min-h-11 items-center justify-center gap-1 rounded-xl border border-border text-xs font-semibold transition-colors [@media(hover:hover)]:hover:bg-muted"
                 >
                   <Pencil className="w-3.5 h-3.5" />
                   Edit
@@ -159,14 +156,14 @@ function MySlots() {
                 <Link
                   to="/availability/$id"
                   params={{ id: s.id }}
-                  className="rounded-xl border border-border py-2 text-xs font-semibold flex items-center justify-center gap-1"
+                  className="pressable flex min-h-11 items-center justify-center gap-1 rounded-xl border border-border text-xs font-semibold transition-colors [@media(hover:hover)]:hover:bg-muted"
                 >
                   <Clock className="w-3.5 h-3.5" />
                   Hours
                 </Link>
                 <button
                   onClick={() => remove(s.id, s.name)}
-                  className="rounded-xl border border-destructive text-destructive py-2 text-xs font-semibold flex items-center justify-center gap-1"
+                  className="pressable flex min-h-11 items-center justify-center gap-1 rounded-xl border border-destructive text-xs font-semibold text-destructive transition-colors [@media(hover:hover)]:hover:bg-destructive/10"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Delete
@@ -176,31 +173,94 @@ function MySlots() {
           </div>
         ))}
         {active.length === 0 && (
-          <div className="text-center py-12 lg:col-span-full">
-            <p className="text-sm text-muted-foreground mb-4">You haven't listed any slots yet.</p>
-            <Link
-              to="/add-slot"
-              className="inline-block rounded-2xl bg-primary px-6 py-3 font-bold text-primary-foreground"
-            >
-              Add your first slot
-            </Link>
-          </div>
+          <EmptyState
+            className="lg:col-span-full"
+            icon={MapPin}
+            title="No spaces listed yet"
+            description="List a driveway, garage or apartment bay and start earning from the hours it sits empty."
+            action={
+              <Link
+                to="/add-slot"
+                className="pressable inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground"
+              >
+                <Plus className="h-4 w-4" aria-hidden />
+                List your space
+              </Link>
+            }
+          />
         )}
         {archived.length > 0 && (
           <div className="pt-6 lg:col-span-full">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-2">
+            <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">
               Archived
             </h2>
             <div className="space-y-2">
               {archived.map((s) => (
                 <div key={s.id} className="rounded-xl bg-muted p-3 text-sm opacity-70">
-                  <div className="font-semibold truncate">{s.name}</div>
+                  <div className="font-semibold tracking-tight truncate">{s.name}</div>
                   <div className="text-xs text-muted-foreground">{s.approx_area}</div>
                 </div>
               ))}
             </div>
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+function SlotsHeader() {
+  return (
+    <div className="bg-[var(--surface-dark)] text-white px-5 pt-8 pb-4 flex items-center justify-between">
+      <h1 className="text-2xl font-black tracking-tight">My Slots</h1>
+      <div className="flex gap-2 items-center">
+        <ThemeQuickToggle className="bg-white/10 text-white" />
+        <Link
+          aria-label="Earnings"
+          to="/earnings"
+          className="pressable rounded-full bg-white/10 text-white w-11 h-11 grid place-items-center"
+        >
+          <DollarSign className="w-5 h-5" />
+        </Link>
+        <Link
+          aria-label="Add a slot"
+          to="/add-slot"
+          className="pressable rounded-full bg-primary text-primary-foreground w-11 h-11 grid place-items-center"
+        >
+          <Plus className="w-5 h-5" />
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+/** Shimmer cards sized like the real ones so the swap does not jump. */
+function OwnerSlotsSkeleton() {
+  return (
+    <div className="pb-24" role="status" aria-live="polite" aria-busy="true">
+      <span className="sr-only">Loading your spaces…</span>
+      <SlotsHeader />
+      <div className="grid grid-cols-1 gap-4 px-4 py-4 md:grid-cols-2 lg:grid-cols-3 lg:gap-6 lg:px-8 lg:py-6">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="overflow-hidden rounded-2xl border border-border bg-card">
+            <Skeleton className="h-32 w-full rounded-none" />
+            <div className="space-y-3 p-3">
+              <div className="space-y-2">
+                <Skeleton className="h-4 w-2/3" />
+                <Skeleton className="h-3 w-1/3" />
+              </div>
+              <Skeleton className="h-6 w-28 rounded-full" />
+              <Skeleton className="h-11 w-full rounded-full" />
+              <Skeleton className="h-3 w-3/4" />
+              <Skeleton className="h-3 w-1/2" />
+              <div className="grid grid-cols-3 gap-2">
+                {[0, 1, 2].map((j) => (
+                  <Skeleton key={j} className="h-11 rounded-xl" />
+                ))}
+              </div>
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );

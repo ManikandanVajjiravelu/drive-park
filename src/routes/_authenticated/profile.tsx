@@ -27,13 +27,15 @@ import {
   Palette,
 } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ErrorState } from "@/components/ui/states";
 
 export const Route = createFileRoute("/_authenticated/profile")({
   component: ProfilePage,
 });
 
 function ProfilePage() {
-  const { data: profile } = useProfile();
+  const { data: profile, isLoading, isError, refetch } = useProfile();
   const { data: notifs = [] } = useNotifications();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -99,7 +101,24 @@ function ProfilePage() {
     navigate({ to: "/auth", replace: true });
   }
 
-  if (!profile) return null;
+  if (isLoading) return <ProfileSkeleton />;
+
+  if (isError || !profile)
+    return (
+      <div className="pb-24">
+        <div className="bg-[var(--surface-dark)] px-5 pt-8 pb-6">
+          <h1 className="text-2xl font-black tracking-tight text-white">Profile</h1>
+        </div>
+        <div className="px-4 py-6">
+          <ErrorState
+            title="Couldn't load your profile"
+            message="Your details didn't load. Check your connection and try again."
+            onRetry={() => refetch()}
+          />
+        </div>
+      </div>
+    );
+
   const unread = notifs.filter((n) => !n.read).length;
   const vs = profile.verification_status;
 
@@ -108,7 +127,7 @@ function ProfilePage() {
       <div className="bg-[var(--surface-dark)] text-white px-5 pt-8 pb-6">
         <div className="flex items-start justify-between">
           <div>
-            <h1 className="text-2xl font-black">Profile</h1>
+            <h1 className="text-2xl font-black tracking-tight">Profile</h1>
             <div className="mt-2 flex items-center gap-2">
               <span className="px-2 py-0.5 rounded-full bg-primary text-primary-foreground text-xs font-bold uppercase">
                 {profile.role}
@@ -158,14 +177,14 @@ function ProfilePage() {
             saving || validate(nameSchema, name) !== null || validate(phoneSchema, phone) !== null
           }
           onClick={save}
-          className="w-full rounded-2xl bg-primary py-3 font-bold text-primary-foreground disabled:opacity-60"
+          className="pressable w-full rounded-2xl bg-primary py-3 font-bold text-primary-foreground disabled:opacity-60"
         >
           Save
         </button>
 
         {profile.role === "landowner" && (
           <div className="rounded-2xl border border-border p-4">
-            <h2 className="flex items-center gap-2 font-bold">
+            <h2 className="flex items-center gap-2 font-bold tracking-tight">
               <ShieldCheck className="w-4 h-4 text-primary" />
               Host verification
             </h2>
@@ -189,7 +208,7 @@ function ProfilePage() {
                 <button
                   disabled={reqBusy}
                   onClick={requestVerification}
-                  className="mt-3 w-full rounded-xl bg-foreground text-background py-2.5 text-sm font-bold disabled:opacity-60"
+                  className="pressable mt-3 w-full rounded-xl bg-foreground text-background py-2.5 text-sm font-bold disabled:opacity-60"
                 >
                   Request verification
                 </button>
@@ -211,7 +230,7 @@ function ProfilePage() {
         </div>
 
         <div className="rounded-2xl bg-card border border-border p-4 space-y-3">
-          <h2 className="flex items-center gap-2 font-bold">
+          <h2 className="flex items-center gap-2 font-bold tracking-tight">
             <Palette className="w-4 h-4 text-primary" />
             Appearance
           </h2>
@@ -220,7 +239,7 @@ function ProfilePage() {
 
         <button
           onClick={signOut}
-          className="w-full rounded-2xl bg-foreground text-background py-3 font-semibold flex items-center justify-center gap-2"
+          className="pressable flex w-full items-center justify-center gap-2 rounded-2xl border border-destructive bg-transparent py-3 font-semibold text-destructive"
         >
           <LogOut className="w-4 h-4" />
           Sign out
@@ -232,12 +251,54 @@ function ProfilePage() {
 
 function Row({ to, icon, label }: { to: string; icon: React.ReactNode; label: string }) {
   return (
-    <Link to={to} className="w-full py-3 px-4 flex items-center justify-between font-semibold">
+    <Link
+      to={to}
+      className="flex min-h-11 w-full items-center justify-between px-4 py-3 font-semibold transition-colors [@media(hover:hover)]:hover:bg-muted active:bg-muted"
+    >
       <span className="flex items-center gap-2">
         {icon}
         {label}
       </span>
       <ChevronRight className="w-4 h-4 text-muted-foreground" />
     </Link>
+  );
+}
+
+/** Header + field + card shimmer, sized like the real settings page. */
+function ProfileSkeleton() {
+  return (
+    <div className="pb-24" role="status" aria-live="polite" aria-busy="true">
+      <span className="sr-only">Loading your profile…</span>
+      <div className="bg-[var(--surface-dark)] px-5 pt-8 pb-6">
+        <div className="flex items-start justify-between">
+          <div className="space-y-3">
+            <Skeleton className="h-7 w-28 bg-white/20" />
+            <Skeleton className="h-5 w-24 rounded-full bg-white/20" />
+          </div>
+          <Skeleton className="h-11 w-11 rounded-full bg-white/20" />
+        </div>
+      </div>
+      <div className="space-y-4 px-5 py-4">
+        <div className="space-y-2">
+          <Skeleton className="h-3 w-16" />
+          <Skeleton className="h-11 w-full rounded-xl" />
+        </div>
+        <div className="space-y-2">
+          <Skeleton className="h-3 w-20" />
+          <Skeleton className="h-11 w-full rounded-xl" />
+        </div>
+        <Skeleton className="h-12 w-full rounded-2xl" />
+        <div className="space-y-3 rounded-2xl border border-border p-4">
+          <Skeleton className="h-4 w-40" />
+          <Skeleton className="h-3 w-full" />
+          <Skeleton className="h-11 w-full rounded-xl" />
+        </div>
+        <div className="space-y-2 rounded-2xl border border-border p-4">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-11 w-full rounded-lg" />
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }

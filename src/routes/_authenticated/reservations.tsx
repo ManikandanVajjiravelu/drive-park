@@ -19,7 +19,7 @@ import {
   Printer,
   Pencil,
   Car,
-  CalendarDays,
+  CalendarOff,
   MessageCircle,
   Star,
 } from "lucide-react";
@@ -33,6 +33,7 @@ import { ArrivalActions } from "@/components/ArrivalActions";
 import { SlideToConfirm } from "@/components/SlideToConfirm";
 import { EntryPassButton } from "@/components/EntryPassButton";
 import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState, ErrorState } from "@/components/ui/states";
 import type { Reservation, Slot } from "@/lib/queries";
 
 type ReservationWithSlot = Reservation & { slot: Slot | null };
@@ -143,41 +144,36 @@ function MyReservations() {
 
   if (isLoading)
     return (
-      <div className="pb-24" role="status" aria-live="polite">
+      <div className="pb-24" role="status" aria-live="polite" aria-busy="true">
         <span className="sr-only">Loading your bookings…</span>
-        <div className="bg-[var(--surface-dark)] px-5 pt-8 pb-4">
-          <Skeleton className="h-7 w-40 rounded-lg" />
-        </div>
-        <div className="space-y-6 px-4 py-5">
-          {[0, 1].map((i) => (
-            <div key={i} className="space-y-3">
-              <Skeleton className="h-3 w-20" />
-              <Skeleton className="h-40 w-full rounded-2xl" />
-            </div>
-          ))}
+        <BookingsHeader />
+        <div className="space-y-6 px-4 py-5 lg:mx-auto lg:max-w-6xl lg:px-8 lg:py-8">
+          <Skeleton className="h-3 w-20" />
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:gap-6">
+            {[0, 1, 2].map((i) => (
+              <BookingCardSkeleton key={i} />
+            ))}
+          </div>
         </div>
       </div>
     );
   if (isError)
     return (
-      <div className="space-y-3 p-6 text-center" role="alert">
-        <p className="text-sm text-destructive">
-          Couldn't load bookings. {error instanceof Error ? error.message : ""}
-        </p>
-        <button
-          onClick={() => refetch()}
-          className="pressable min-h-11 rounded-xl bg-primary px-5 text-sm font-bold text-primary-foreground"
-        >
-          Retry
-        </button>
+      <div className="pb-24">
+        <BookingsHeader />
+        <div className="px-4 py-6">
+          <ErrorState
+            title="Couldn't load your bookings"
+            message={error instanceof Error ? error.message : null}
+            onRetry={() => refetch()}
+          />
+        </div>
       </div>
     );
 
   return (
     <div className="pb-24">
-      <div className="bg-[var(--surface-dark)] text-white px-5 pt-8 pb-4">
-        <h1 className="text-2xl font-black">My Bookings</h1>
-      </div>
+      <BookingsHeader />
       <div className="space-y-8 px-4 py-5 lg:mx-auto lg:max-w-6xl lg:px-8 lg:py-8">
         {active.length > 0 && (
           <Section title="Active">
@@ -208,11 +204,12 @@ function MyReservations() {
             {past.map((r) => (
               <div
                 key={r.id}
-                className="h-full rounded-2xl border border-border bg-card p-5 transition-[transform,box-shadow] duration-200 ease-out lg:p-6 lg:[@media(hover:hover)]:hover:-translate-y-1 lg:[@media(hover:hover)]:hover:shadow-lg"
+                className="h-full rounded-2xl border border-border bg-card p-5 transition-[transform,box-shadow] duration-200 ease-out lg:p-6 [@media(hover:hover)]:hover:-translate-y-1 [@media(hover:hover)]:hover:shadow-md motion-reduce:transition-none motion-reduce:hover:translate-y-0"
               >
-                <div className="font-semibold">{r.slot?.name ?? "Slot"}</div>
+                <div className="font-bold tracking-tight">{r.slot?.name ?? "Slot"}</div>
                 <div className="text-xs text-muted-foreground">
-                  {new Date(r.start_time).toLocaleString()} · ₹{billedAmount(r)}
+                  {new Date(r.start_time).toLocaleString()} ·{" "}
+                  <span className="font-bold tabular-nums text-foreground">₹{billedAmount(r)}</span>
                 </div>
                 {r.vehicle_plate && (
                   <div className="mt-1 text-[11px] flex items-center gap-1 text-muted-foreground">
@@ -247,21 +244,19 @@ function MyReservations() {
           </Section>
         )}
         {reservations.length === 0 && (
-          <div className="flex flex-col items-center px-6 py-14 text-center">
-            <div className="grid h-16 w-16 place-items-center rounded-2xl bg-secondary text-primary">
-              <CalendarDays className="h-7 w-7" aria-hidden />
-            </div>
-            <h2 className="mt-4 text-lg font-black">No bookings yet</h2>
-            <p className="mt-1 max-w-[16rem] text-sm leading-relaxed text-muted-foreground">
-              Your active, upcoming and past parking sessions will appear here.
-            </p>
-            <Link
-              to="/map"
-              className="pressable mt-5 inline-flex min-h-11 items-center justify-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground"
-            >
-              Find parking
-            </Link>
-          </div>
+          <EmptyState
+            icon={CalendarOff}
+            title="No bookings yet"
+            description="Your active, upcoming and past parking sessions will appear here."
+            action={
+              <Link
+                to="/map"
+                className="pressable inline-flex min-h-11 items-center justify-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground"
+              >
+                Find parking
+              </Link>
+            }
+          />
         )}
       </div>
       {reviewing && (
@@ -272,6 +267,32 @@ function MyReservations() {
         />
       )}
       {receipt && <ReceiptModal r={receipt} onClose={() => setReceipt(null)} />}
+    </div>
+  );
+}
+
+/** Shared so loading, error and loaded states never disagree about the page's h1. */
+function BookingsHeader() {
+  return (
+    <div className="bg-[var(--surface-dark)] text-white px-5 pt-8 pb-4">
+      <h1 className="text-2xl font-black tracking-tight">My Bookings</h1>
+    </div>
+  );
+}
+
+/** Mirrors UpcomingCard closely enough that the swap does not shift layout. */
+function BookingCardSkeleton() {
+  return (
+    <div className="rounded-2xl border border-border bg-card p-5 lg:p-6">
+      <Skeleton className="h-5 w-2/3" />
+      <Skeleton className="mt-2 h-3 w-1/2" />
+      <Skeleton className="mt-3 h-4 w-24" />
+      <Skeleton className="mt-3 h-3 w-full" />
+      <Skeleton className="mt-4 h-11 w-full rounded-xl" />
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <Skeleton className="h-11 rounded-xl" />
+        <Skeleton className="h-11 rounded-xl" />
+      </div>
     </div>
   );
 }
@@ -315,7 +336,7 @@ function ActiveCard({
   const slot = r.slot;
   if (!slot) return null;
   return (
-    <div className="h-full rounded-2xl bg-primary/10 border-2 border-primary p-4 transition-[transform,box-shadow] duration-200 ease-out lg:p-6 lg:[@media(hover:hover)]:hover:-translate-y-1 lg:[@media(hover:hover)]:hover:shadow-lg">
+    <div className="h-full rounded-2xl bg-primary/10 border-2 border-primary p-4 transition-[transform,box-shadow] duration-200 ease-out lg:p-6 [@media(hover:hover)]:hover:-translate-y-1 [@media(hover:hover)]:hover:shadow-md motion-reduce:transition-none motion-reduce:hover:translate-y-0">
       <div className="flex items-start justify-between">
         <div className="min-w-0">
           <div className="font-bold">
@@ -585,11 +606,14 @@ function UpcomingCard({
   const policy = (slot?.cancellation_policy ?? "moderate") as "flexible" | "moderate" | "strict";
   const share = cancellationRefundShare(policy, r.start_time, Date.now(), r.created_at);
   return (
-    <div className="rounded-2xl border border-border bg-card p-5">
-      <div className="font-bold">{slot?.name}</div>
+    <div className="h-full rounded-2xl border border-border bg-card p-5 transition-[transform,box-shadow] duration-200 ease-out [@media(hover:hover)]:hover:-translate-y-1 [@media(hover:hover)]:hover:shadow-md motion-reduce:transition-none motion-reduce:hover:translate-y-0 lg:p-6">
+      <div className="font-bold tracking-tight">{slot?.name}</div>
       <div className="text-xs text-muted-foreground">{new Date(r.start_time).toLocaleString()}</div>
-      <div className="mt-1 text-sm font-semibold">
-        ₹{r.total_price} · {r.rate_type}
+      <div className="mt-1 text-sm font-black tabular-nums text-primary">
+        ₹{r.total_price}
+        <span className="ml-1 text-xs font-semibold capitalize text-muted-foreground">
+          {r.rate_type}
+        </span>
       </div>
       {r.vehicle_plate && (
         <div className="mt-1 text-[11px] flex items-center gap-1 text-muted-foreground">
