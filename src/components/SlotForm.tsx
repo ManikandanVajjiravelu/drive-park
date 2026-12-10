@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import { Search } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ClientOnly } from "@/components/ClientOnly";
 import { loadGoogleMaps, mapStyleFor, pinIcon } from "@/lib/google-maps";
+import { attachPlaceAutocomplete } from "@/lib/place-autocomplete";
 import type { Slot } from "@/lib/queries";
 import { SLOT_TYPE_LABELS, type SlotType } from "@/lib/pricing";
 
@@ -313,7 +313,7 @@ function LocationPicker({
   onChange: (loc: { lat: number; lng: number; address?: string; area?: string }) => void;
 }) {
   const mapEl = useRef<HTMLDivElement>(null);
-  const inputEl = useRef<HTMLInputElement>(null);
+  const placeEl = useRef<HTMLDivElement>(null);
   const mapRef = useRef<google.maps.Map | null>(null);
   const markerRef = useRef<google.maps.Marker | null>(null);
   const geocoderRef = useRef<google.maps.Geocoder | null>(null);
@@ -378,25 +378,22 @@ function LocationPicker({
           commit(e.latLng);
         });
 
-        if (inputEl.current && g.maps.places?.Autocomplete) {
-          const ac = new g.maps.places.Autocomplete(inputEl.current, {
-            fields: ["geometry", "formatted_address", "address_components", "name"],
-          });
-          ac.bindTo("bounds", map);
-          ac.addListener("place_changed", () => {
-            const p = ac.getPlace();
-            const loc = p.geometry?.location;
-            if (!loc) return;
-            map.setCenter(loc);
-            map.setZoom(16);
-            marker.setPosition(loc);
-            const area =
-              p.address_components?.find(
-                (c) => c.types.includes("sublocality") || c.types.includes("neighborhood"),
-              )?.long_name ||
-              p.address_components?.find((c) => c.types.includes("locality"))?.long_name ||
-              p.name;
-            onChange({ lat: loc.lat(), lng: loc.lng(), address: p.formatted_address, area });
+        if (placeEl.current) {
+          void attachPlaceAutocomplete(g, placeEl.current, {
+            placeholder: "Search address",
+            dark: document.documentElement.classList.contains("dark"),
+            onPick: (pick) => {
+              const loc = new g.maps.LatLng(pick.lat, pick.lng);
+              map.setCenter(loc);
+              map.setZoom(16);
+              marker.setPosition(loc);
+              onChange({
+                lat: pick.lat,
+                lng: pick.lng,
+                address: pick.formattedAddress ?? pick.displayName ?? "",
+                area: pick.area ?? pick.displayName ?? "",
+              });
+            },
           });
         }
       })
@@ -411,15 +408,7 @@ function LocationPicker({
     <div className="relative w-full h-full">
       <div ref={mapEl} className="absolute inset-0" />
       <div className="absolute top-2 left-2 right-2 z-10">
-        <div className="flex items-center gap-2 bg-card text-card-foreground rounded-full shadow px-3 py-2 border border-border">
-          <Search className="w-4 h-4 text-muted-foreground" />
-          <input
-            aria-label="Search address"
-            ref={inputEl}
-            placeholder="Search address"
-            className="flex-1 outline-none text-sm bg-transparent"
-          />
-        </div>
+        <div ref={placeEl} className="w-full [&_gmp-place-autocomplete]:w-full" />
       </div>
     </div>
   );

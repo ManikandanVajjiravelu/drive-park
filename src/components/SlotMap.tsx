@@ -10,8 +10,9 @@ import {
   type RateKind,
 } from "@/lib/google-maps";
 import { useTheme } from "next-themes";
-import { Search, AlertTriangle } from "lucide-react";
-import { locationSchema, validate } from "@/lib/validation";
+import { AlertTriangle } from "lucide-react";
+import { attachPlaceAutocomplete } from "@/lib/place-autocomplete";
+import { applyPlaceAutocompleteTheme } from "@/lib/place-autocomplete-theme";
 
 /** Camera moves we make ourselves (initial center, destination select, pin focus). */
 const PROGRAMMATIC_MOVE_MS = 600;
@@ -52,12 +53,12 @@ export default function SlotMap({
   onMapClick?: () => void;
 }) {
   const mapEl = useRef<HTMLDivElement>(null);
-  const searchEl = useRef<HTMLInputElement>(null);
+  const placeEl = useRef<HTMLDivElement>(null);
+  const placeAutocompleteRef = useRef<google.maps.places.PlaceAutocompleteElement | null>(null);
   const mapRef = useRef<google.maps.Map | null>(null);
   const markersRef = useRef<Map<string, google.maps.Marker>>(new Map());
   const destMarkerRef = useRef<google.maps.Marker | null>(null);
   const infoRef = useRef<google.maps.InfoWindow | null>(null);
-  const [searchError, setSearchError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState<null | "load" | "auth">(null);
   const [attempt, setAttempt] = useState(0);
@@ -120,40 +121,38 @@ export default function SlotMap({
           onViewportChangeRef.current?.({ lat: at.lat(), lng: at.lng() });
         });
 
-        if (searchEl.current && g.maps.places?.Autocomplete) {
-          const ac = new g.maps.places.Autocomplete(searchEl.current, {
-            fields: ["geometry", "name", "formatted_address"],
-            componentRestrictions: { country: "in" },
-          });
-          ac.bindTo("bounds", mapRef.current);
-          ac.addListener("place_changed", () => {
-            const p = ac.getPlace();
-            const loc = p.geometry?.location;
-            if (!loc) return;
-            // A typed destination moves the camera on purpose: suppress the idle echo.
-            markProgrammaticMove();
-            if (p.geometry?.viewport) mapRef.current!.fitBounds(p.geometry.viewport);
-            else {
-              mapRef.current!.setCenter(loc);
-              mapRef.current!.setZoom(15);
-            }
-            if (destMarkerRef.current) destMarkerRef.current.setMap(null);
-            destMarkerRef.current = new g.maps.Marker({
-              position: loc,
-              map: mapRef.current!,
-              icon: {
-                url: pinIcon("#443A78", "#F2A522"),
-                scaledSize: new g.maps.Size(40, 48),
-                anchor: new g.maps.Point(20, 46),
-              },
-              title: p.name || "Destination",
-              zIndex: 999,
-            });
-            onDestinationChange?.({
-              lat: loc.lat(),
-              lng: loc.lng(),
-              label: p.name || p.formatted_address || "Destination",
-            });
+        if (placeEl.current) {
+          void attachPlaceAutocomplete(g, placeEl.current, {
+            placeholder: "Search a destination",
+            dark: isDark,
+            onPick: (pick) => {
+              // A typed destination moves the camera on purpose: suppress the idle echo.
+              markProgrammaticMove();
+              if (pick.viewport) mapRef.current!.fitBounds(pick.viewport);
+              else {
+                mapRef.current!.setCenter({ lat: pick.lat, lng: pick.lng });
+                mapRef.current!.setZoom(15);
+              }
+              if (destMarkerRef.current) destMarkerRef.current.setMap(null);
+              destMarkerRef.current = new g.maps.Marker({
+                position: { lat: pick.lat, lng: pick.lng },
+                map: mapRef.current!,
+                icon: {
+                  url: pinIcon("#443A78", "#F2A522"),
+                  scaledSize: new g.maps.Size(40, 48),
+                  anchor: new g.maps.Point(20, 46),
+                },
+                title: pick.displayName ?? "Destination",
+                zIndex: 999,
+              });
+              onDestinationChange?.({
+                lat: pick.lat,
+                lng: pick.lng,
+                label: pick.displayName ?? pick.formattedAddress ?? "Destination",
+              });
+            },
+          }).then((element) => {
+            placeAutocompleteRef.current = element;
           });
         }
         setReady(true);
@@ -175,6 +174,9 @@ export default function SlotMap({
 
   useEffect(() => {
     mapRef.current?.setOptions({ styles: mapStyleFor(isDark) });
+    if (placeAutocompleteRef.current) {
+      applyPlaceAutocompleteTheme(placeAutocompleteRef.current, isDark);
+    }
   }, [isDark, ready]);
 
   /**
@@ -354,25 +356,7 @@ export default function SlotMap({
         </div>
       )}
       <div className="absolute top-3 left-3 right-3 z-10">
-        <div className="flex items-center gap-2 bg-card text-card-foreground rounded-full shadow-lg px-3 py-2 border border-border">
-          <Search className="w-4 h-4 text-muted-foreground" />
-          <input
-            aria-label="Search a destination"
-            ref={searchEl}
-            placeholder="Search a destination"
-            aria-invalid={!!searchError}
-            onChange={(e) => {
-              const v = e.target.value;
-              setSearchError(v.length === 0 ? null : validate(locationSchema, v));
-            }}
-            className="flex-1 outline-none text-sm bg-transparent"
-          />
-        </div>
-        {searchError && (
-          <p className="mt-1 ml-3 text-xs font-semibold text-destructive drop-shadow">
-            {searchError}
-          </p>
-        )}
+        <div ref={placeEl} className="w-full [&_gmp-place-autocomplete]:w-full" />
       </div>
     </div>
   );
