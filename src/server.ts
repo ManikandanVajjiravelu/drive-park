@@ -1,4 +1,7 @@
-import "dotenv/config";
+// Server entry for SSR. Do NOT import dotenv here: this module is bundled into the
+// Cloudflare Worker, where dotenv/config reads .env through node:fs and crashes the
+// whole app at import time ("No such module: node:fs"). Local development still gets
+// its env from vite.config.ts, and the Worker gets bindings as process.env.
 import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
