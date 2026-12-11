@@ -73,9 +73,7 @@ export function ArrivalActions({ reservation, showAccessInstructions = false }: 
     },
     now,
   );
-  const accessInstructions = showAccessInstructions
-    ? reservation.slot?.access_instructions
-    : null;
+  const accessInstructions = showAccessInstructions ? reservation.slot?.access_instructions : null;
   const lateSentAt = alreadyArrived ? null : reservation.late_notified_at;
   const pendingIssueLabel = pendingIssue
     ? (PARKING_ISSUE_LABELS[pendingIssue.issue_type as ParkingIssueType] ?? pendingIssue.issue_type)
@@ -178,16 +176,16 @@ export function ArrivalActions({ reservation, showAccessInstructions = false }: 
       {(canArrive || canReportIssue || canLate) && (
         <div className="flex flex-wrap gap-2">
           {canArrive && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={onArrived}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
-              >
-                <MapPin className="h-3.5 w-3.5" />
-                I'm here
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onArrived}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              I'm here
+            </button>
+          )}
 
           {canReportIssue && (
             <button
@@ -202,32 +200,32 @@ export function ArrivalActions({ reservation, showAccessInstructions = false }: 
           )}
 
           {canLate && (
-              <div className="relative">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setLateOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
-                >
-                  <Clock className="h-3.5 w-3.5" />
-                  Running late
-                </button>
-                {lateOpen && (
-                  <div className="absolute z-10 mt-1 w-36 rounded-lg border bg-white shadow-lg">
-                    {LATE_OPTIONS.map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => onLate(m)}
-                        className="block w-full px-3 py-1.5 text-left text-xs hover:bg-gray-100"
-                      >
-                        ~{m} min late
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
+            <div className="relative">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setLateOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+              >
+                <Clock className="h-3.5 w-3.5" />
+                Running late
+              </button>
+              {lateOpen && (
+                <div className="absolute z-10 mt-1 w-36 rounded-lg border bg-white shadow-lg">
+                  {LATE_OPTIONS.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => onLate(m)}
+                      className="block w-full px-3 py-1.5 text-left text-xs hover:bg-gray-100"
+                    >
+                      ~{m} min late
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
