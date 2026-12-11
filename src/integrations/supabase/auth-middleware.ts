@@ -98,7 +98,7 @@ export const requireSupabaseAuth = createMiddleware({ type: "function" }).server
     });
 
     const { data, error } = await supabase.auth.getClaims(token);
-    if (error || !data?.claims) {
+    if (error || !data?.claims) { console.error("getClaims failed:", JSON.stringify(error, Object.getOwnPropertyNames(error || {})));
       throw new Error("Unauthorized: Invalid token");
     }
 
