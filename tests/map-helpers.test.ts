@@ -7,16 +7,20 @@ import {
   MIN_COMPARABLES,
   SEARCH_RESULT_CAP,
   VIEWPORT_TOLERANCE_M,
+  defaultWindowQuery,
   facetCounts,
   haversineKm,
+  isValidDuration,
   listingQuality,
   matchesFilters,
   medianHourly,
-  isValidDuration,
+  nearestAvailablePoints,
   sortForMap,
+  validateArriveValue,
   viewportMoved,
   walkMinutes,
   walkTimeLabel,
+  windowVerdict,
   type MapFilters,
   type Rankable,
 } from "../src/lib/map-helpers";
@@ -443,5 +447,118 @@ describe("server cap mirror", () => {
     const source = readFileSync(new URL("../src/lib/search.server.ts", import.meta.url), "utf8");
     const match = source.match(/SEARCH_RESULT_CAP\s*=\s*(\d+)/);
     expect(Number(match?.[1])).toBe(SEARCH_RESULT_CAP);
+  });
+});
+
+describe("arrive validation", () => {
+  const NOW = Date.parse("2030-01-15T10:00:00.000Z");
+  const at = (ms: number) => new Date(ms).toISOString();
+
+  it("rejects an empty or unparseable value", () => {
+    expect(validateArriveValue("", NOW)).toEqual({
+      ok: false,
+      message: "Choose a valid arrival time.",
+    });
+    expect(validateArriveValue("not-a-date", NOW).ok).toBe(false);
+  });
+
+  it("allows four minutes in the past and rejects six", () => {
+    expect(validateArriveValue(at(NOW - 4 * 60_000), NOW).ok).toBe(true);
+    expect(validateArriveValue(at(NOW - 6 * 60_000), NOW)).toEqual({
+      ok: false,
+      message: "Arrival time can't be more than 5 minutes in the past.",
+    });
+  });
+
+  it("allows exactly 90 days ahead and rejects one minute beyond", () => {
+    const ninetyDays = 90 * 24 * 60 * 60_000;
+    expect(validateArriveValue(at(NOW + ninetyDays), NOW).ok).toBe(true);
+    expect(validateArriveValue(at(NOW + ninetyDays + 60_000), NOW)).toEqual({
+      ok: false,
+      message: "Arrival time can't be more than 90 days ahead.",
+    });
+  });
+});
+
+describe("default window for a destination pick", () => {
+  const NOW = Date.parse("2030-01-15T10:00:00.000Z");
+
+  it("starts in 15 minutes, runs 2 hours, hourly, at the anchor", () => {
+    expect(defaultWindowQuery({ lat: 13.05, lng: 80.24 }, NOW)).toEqual({
+      startTime: new Date(NOW + 15 * 60_000).toISOString(),
+      duration: 2,
+      rateType: "hourly",
+      lat: 13.05,
+      lng: 80.24,
+    });
+  });
+});
+
+describe("window verdict", () => {
+  it("has no verdict without an active window", () => {
+    expect(windowVerdict(null, false)).toBeNull();
+    expect(windowVerdict({ available: true }, false)).toBeNull();
+  });
+
+  it("separates available, unavailable and outside", () => {
+    expect(windowVerdict({ available: true }, true)).toBe("available");
+    expect(windowVerdict({ available: false }, true)).toBe("unavailable");
+    expect(windowVerdict(null, true)).toBe("outside");
+    expect(windowVerdict(undefined, true)).toBe("outside");
+  });
+});
+
+describe("outside results ordering", () => {
+  it("sorts outside last, after available and unavailable, in every mode", () => {
+    const rows: Rankable[] = [
+      { available: false, outside: true, distance: 0.1, price: 10, rating: 5 },
+      { available: false, distance: 0.2, price: 20, rating: 4 },
+      { available: true, distance: 9, price: 30, rating: 3 },
+    ];
+    for (const mode of ["best", "price", "distance"] as const) {
+      const ids = sortForMap(
+        rows.map((row, index) => ({ ...row, id: String(index) })),
+        mode,
+      ).map((row) => row.id);
+      expect(ids).toEqual(["2", "1", "0"]);
+    }
+  });
+});
+
+describe("nearest available points for the one-shot fit", () => {
+  const anchor = { lat: 13.05, lng: 80.24 };
+
+  it("drops unavailable candidates and caps at eight", () => {
+    const candidates = Array.from({ length: 12 }, (_, index) => ({
+      id: `s${index}`,
+      lat: 13.05 + index * 0.01,
+      lng: 80.24,
+      available: index !== 0,
+    }));
+    const picked = nearestAvailablePoints(anchor, candidates, 8);
+    expect(picked).toHaveLength(8);
+    expect(picked.map((point) => point.id)).toEqual([
+      "s1",
+      "s2",
+      "s3",
+      "s4",
+      "s5",
+      "s6",
+      "s7",
+      "s8",
+    ]);
+  });
+
+  it("sorts by distance and keeps input order for equal distances", () => {
+    const picked = nearestAvailablePoints(
+      anchor,
+      [
+        { id: "far", lat: 13.5, lng: 80.24, available: true },
+        { id: "tie-a", lat: 13.15, lng: 80.24, available: true },
+        { id: "tie-b", lat: 13.15, lng: 80.24, available: true },
+      ],
+      8,
+    );
+    expect(picked.map((point) => point.id)).toEqual(["tie-a", "tie-b", "far"]);
   });
 });

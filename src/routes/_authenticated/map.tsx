@@ -40,7 +40,12 @@ import {
   sortForMap,
   viewportMoved,
   walkTimeLabel,
+  defaultWindowQuery,
+  nearestAvailablePoints,
+  validateArriveValue,
+  windowVerdict,
   SEARCH_RESULT_CAP,
+  WINDOW_OUTSIDE_LABEL,
   type LatLng,
   type MapFilters,
   type MapSortMode,
@@ -110,6 +115,20 @@ function MapPage() {
     lng: number;
     label: string;
   } | null>(null);
+  // Camera is deliberately separate from `origin`: a late GPS fix moves the anchor for
+  // search but must not yank a map the driver has already panned or aimed at a destination.
+  const [cameraCenter, setCameraCenter] = useState<[number, number]>(CHENNAI);
+  const [accuracyMeters, setAccuracyMeters] = useState<number | null>(null);
+  const [fitRequest, setFitRequest] = useState<{
+    id: string;
+    anchor: LatLng;
+    points: LatLng[];
+  } | null>(null);
+  const firstFixRef = useRef(false);
+  const searchStartedAtRef = useRef(0);
+  const pannedSinceSearchRef = useRef(false);
+  const lastFittedWindowRef = useRef<string | null>(null);
+  const suppressRateResetRef = useRef(false);
   const [vehicle, setVehicle] = useState<"all" | "car" | "bike" | "both">("all");
   const [rate, setRate] = useState<"hourly" | "daily" | "monthly">("hourly");
   // null = no limit chosen yet → the slider sits at the max, hiding nothing.
@@ -133,6 +152,7 @@ function MapPage() {
   // Rounded-step comparison; the old `Number.isInteger(x + 1e-9)` was false for every
   // valid value, which permanently disabled Search and showed the "Length must be…" hint.
   const lengthOk = isValidDuration(length, lim);
+  const arriveCheck = validateArriveValue(arrive);
   const runSearch = useServerFn(searchSlotsForWindow);
   const search = useQuery({
     queryKey: ["window-search", win],
@@ -141,8 +161,13 @@ function MapPage() {
     staleTime: 60_000,
     retry: false,
   });
-  // A new rate type invalidates the window (lengths mean different units).
+  // A new rate type invalidates the window (lengths mean different units). A destination
+  // pick that starts a default hourly window sets the flag first so it is not cleared here.
   useEffect(() => {
+    if (suppressRateResetRef.current) {
+      suppressRateResetRef.current = false;
+      return;
+    }
     setWin(null);
     setLength(rate === "hourly" ? 2 : 1);
   }, [rate]);
@@ -167,7 +192,7 @@ function MapPage() {
           s.id,
           r
             ? { total: r.totalPrice, available: r.available, reasonText: REASON_TEXT[r.reason] }
-            : { total: null, available: null, reasonText: null },
+            : { total: null, available: null, reasonText: WINDOW_OUTSIDE_LABEL },
         ] as const;
       }),
     );
@@ -243,9 +268,11 @@ function MapPage() {
     const rateKey = `${rate}_rate` as const;
     const items = filtered.map((s) => {
       const r = results.get(s.id);
+      const verdict = windowVerdict(r, windowActive);
       return {
         s,
-        available: windowActive ? !!r?.available : true,
+        available: verdict ? verdict === "available" : true,
+        outside: verdict === "outside",
         distance: haversineKm({ lat: anchor[0], lng: anchor[1] }, { lat: s.lat, lng: s.lng }),
         price: windowActive ? (r ? r.totalPrice : null) : Number(s[rateKey]),
         rating: Number(s.rating) || 0,
@@ -268,6 +295,7 @@ function MapPage() {
   const openCount = windowActive
     ? sorted.filter((s) => results.get(s.id)?.available).length
     : sorted.filter((s) => s.status === "open").length;
+  const outsideCount = windowActive ? sorted.filter((s) => !results.get(s.id)).length : 0;
 
   const hasActiveFilters =
     vehicle !== "all" || amenities.size > 0 || slotTypes.size > 0 || maxPriceChoice !== null;
@@ -291,10 +319,19 @@ function MapPage() {
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setOrigin([pos.coords.latitude, pos.coords.longitude]);
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        setOrigin([lat, lng]);
         setLocated(true);
         setLocNotice(null);
-        if (userAsked) setDestination(null);
+        setAccuracyMeters(Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null);
+        // Recentre only on the first fix or an explicit "My location". A late fix must not
+        // move a map the driver has panned or aimed at a destination.
+        if (!firstFixRef.current || userAsked) {
+          firstFixRef.current = true;
+          setCameraCenter([lat, lng]);
+        }
+        if (userAsked) clearDestination([lat, lng]);
       },
       (err) => {
         const denied = err.code === err.PERMISSION_DENIED;
@@ -326,18 +363,54 @@ function MapPage() {
     };
   }, [qc]);
 
+  /**
+   * One explicit search starting point. Only user actions call this: a pan can never spend
+   * the per-user search rate limit, and every call resets the "panned since" flag used by
+   * the one-shot fit.
+   */
+  function beginSearch(next: WindowQuery) {
+    searchStartedAtRef.current = Date.now();
+    pannedSinceSearchRef.current = false;
+    setLastSearchedViewport({ lat: next.lat, lng: next.lng });
+    setShowAreaPill(false);
+    setWin(next);
+  }
+
+  /** Clearing is a real anchor change when a window exists, so it re-searches once.
+   *  `point` lets "My location" pass the fresh fix instead of yesterday's origin state. */
+  function clearDestination(point?: [number, number]) {
+    if (!destination) return;
+    setDestination(null);
+    const next = point ?? origin;
+    if (win) beginSearch({ ...win, lat: next[0], lng: next[1] });
+  }
+
+  /** Pick or clear: update the anchor, then issue exactly one search. */
+  function handleDestinationChange(pick: { lat: number; lng: number; label: string }) {
+    setDestination(pick);
+    if (win) {
+      beginSearch({ ...win, lat: pick.lat, lng: pick.lng });
+      return;
+    }
+    if (rate !== "hourly") {
+      // The default window is hourly; suppress the rate-reset effect that would clear it.
+      suppressRateResetRef.current = true;
+      setRate("hourly");
+      setLength(2);
+      setArrive(localInput(Date.now() + 15 * 60000));
+    }
+    beginSearch(defaultWindowQuery({ lat: pick.lat, lng: pick.lng }));
+  }
+
   function submitWindow() {
-    const ms = Date.parse(arrive);
-    if (Number.isNaN(ms) || !lengthOk) return;
-    setWin({
-      startTime: new Date(ms).toISOString(),
+    if (!arriveCheck.ok || !lengthOk) return;
+    beginSearch({
+      startTime: new Date(Date.parse(arrive)).toISOString(),
       duration: length,
       rateType: rate,
       lat: anchor[0],
       lng: anchor[1],
     });
-    // Remember where the driver was looking; the pill only appears after they pan away.
-    setLastSearchedViewport(viewport ?? { lat: anchor[0], lng: anchor[1] });
   }
 
   /**
@@ -375,6 +448,31 @@ function MapPage() {
   }, [win, viewport, lastSearchedViewport, search.isFetching]);
 
   const handleViewportChange = useCallback((next: LatLng) => setViewport(next), []);
+  const handleUserGesture = useCallback(() => {
+    if (Date.now() >= searchStartedAtRef.current) pannedSinceSearchRef.current = true;
+  }, []);
+
+  // Fit exactly once per window search, after its results land. A refetch keeps the same
+  // key and therefore never refits; a pan during the fetch withholds the fit entirely.
+  useEffect(() => {
+    if (!win || !search.isSuccess) return;
+    const key = `${win.startTime}|${win.duration}|${win.rateType}|${win.lat}|${win.lng}`;
+    if (lastFittedWindowRef.current === key) return;
+    lastFittedWindowRef.current = key;
+    if (pannedSinceSearchRef.current) return;
+    const candidates = slots.map((s) => ({
+      id: s.id,
+      lat: s.lat,
+      lng: s.lng,
+      available: results.get(s.id)?.available === true,
+    }));
+    const nearest = nearestAvailablePoints({ lat: win.lat, lng: win.lng }, candidates, 8);
+    setFitRequest({
+      id: key,
+      anchor: { lat: win.lat, lng: win.lng },
+      points: nearest.map(({ lat, lng }) => ({ lat, lng })),
+    });
+  }, [win, search.isSuccess, search.data, slots, results]);
 
   // Desktop pins drive the side list; the card refs are only registered there because the
   // list column exists at lg. On mobile the sheet is the only surface.
@@ -466,6 +564,15 @@ function MapPage() {
 
   return (
     <div className="flex flex-col lg:h-dvh lg:min-h-0" style={{ minHeight: "calc(100dvh - 5rem)" }}>
+      <p role="status" aria-live="polite" className="sr-only" data-testid="map-status">
+        {destination ? `Destination: ${destination.label}.` : "No destination selected."}{" "}
+        {windowActive
+          ? `${openCount} of ${sorted.length} spaces available for your time.`
+          : `${sorted.length} spaces shown.`}
+        {windowActive && outsideCount > 0
+          ? ` ${outsideCount} ${outsideCount === 1 ? "space" : "spaces"} ${WINDOW_OUTSIDE_LABEL.toLowerCase()}.`
+          : ""}
+      </p>
       <div className="bg-[var(--surface-dark)] text-white px-5 pt-8 pb-5 rounded-b-3xl lg:rounded-b-none lg:border-b lg:border-border lg:px-8 lg:pb-4 lg:pt-6">
         <div className="flex items-center justify-between">
           <div>
@@ -494,7 +601,11 @@ function MapPage() {
                 Near <span className="font-bold">{destination.label}</span>
               </span>
             </div>
-            <button onClick={() => setDestination(null)} className="text-white/60 font-semibold">
+            <button
+              onClick={() => clearDestination()}
+              aria-label="Clear destination"
+              className="min-h-11 px-2 text-white/60 font-semibold"
+            >
               Clear
             </button>
           </div>
@@ -536,10 +647,11 @@ function MapPage() {
           </label>
           <button
             type="submit"
-            disabled={!lengthOk}
+            disabled={!lengthOk || !arriveCheck.ok || search.isFetching}
+            aria-busy={search.isFetching}
             className="min-h-11 px-4 rounded-full bg-primary text-primary-foreground font-semibold disabled:opacity-60"
           >
-            Search
+            {search.isFetching ? "Searching…" : "Search"}
           </button>
           {win && (
             <button
@@ -557,6 +669,7 @@ function MapPage() {
             {rate === "hourly" ? " in half-hour steps" : ""}.
           </p>
         )}
+        {!arriveCheck.ok && <p className="mt-1 text-xs text-white/80">{arriveCheck.message}</p>}
         {win && search.isError && (
           <div role="alert" className="mt-2 flex items-center gap-2 text-xs">
             <span>{(search.error as Error)?.message || "Search failed."}</span>
@@ -783,12 +896,20 @@ function MapPage() {
             >
               <SlotMap
                 slots={sorted}
-                center={origin}
+                center={cameraCenter}
                 rate={rate}
                 windowPrices={windowPrices}
+                destination={destination}
+                here={
+                  located && accuracyMeters != null
+                    ? { lat: origin[0], lng: origin[1], accuracyMeters }
+                    : null
+                }
+                fitRequest={fitRequest}
+                onUserGesture={handleUserGesture}
                 onShowList={() => setView("list")}
                 onSelect={openSlot}
-                onDestinationChange={setDestination}
+                onDestinationChange={handleDestinationChange}
                 selectedId={selectedSlotId}
                 onPinClick={selectSlot}
                 onViewportChange={handleViewportChange}
@@ -969,7 +1090,7 @@ function SlotCard({
           )}
           {unknown && (
             <div className="absolute top-2 left-2 px-2.5 py-1 rounded-full bg-foreground/80 text-background text-[10px] font-black tracking-wider">
-              NOT IN THIS AREA'S LIST
+              {WINDOW_OUTSIDE_LABEL.toUpperCase()}
             </div>
           )}
           {!full && demand && (

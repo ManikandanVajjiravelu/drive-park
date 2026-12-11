@@ -124,3 +124,61 @@ test.describe("map search and listing improvements", () => {
     }
   });
 });
+
+function localInput(ms: number): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const date = new Date(ms);
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+test.describe("map reliability", () => {
+  test.skip(!EMAIL || !PASSWORD, "E2E_USER_EMAIL / E2E_USER_PASSWORD not set");
+
+  test("arrival more than five minutes in the past is rejected with visible text", async ({
+    page,
+  }) => {
+    await page.route(/maps\.googleapis\.com/, (r) => r.abort());
+    await signIn(page);
+    await page.goto("/map");
+    await page.getByRole("button", { name: "List" }).click();
+
+    const search = page.getByRole("button", { name: "Search", exact: true });
+    await page.getByLabel(/When\? Arrive/).fill(localInput(Date.now() - 10 * 60_000));
+    await expect(
+      page.getByText(/Arrival time can't be more than 5 minutes in the past\./),
+    ).toBeVisible();
+    await expect(search).toBeDisabled();
+
+    await page.getByLabel(/When\? Arrive/).fill(localInput(Date.now() + 60 * 60_000));
+    await expect(search).toBeEnabled();
+  });
+
+  test("hidden status line describes the window search and never shows Unauthorized", async ({
+    page,
+  }) => {
+    await page.route(/maps\.googleapis\.com/, (r) => r.abort());
+    await signIn(page);
+    await page.goto("/map");
+    await page.getByRole("button", { name: "List" }).click();
+
+    const status = page.getByTestId("map-status");
+    await expect(status).toContainText(/No destination selected|Destination:/);
+    await expect(status).toContainText(/spaces shown|spaces available for your time/);
+
+    await page.getByLabel(/When\? Arrive/).fill("2030-01-15T11:00");
+    await page.getByLabel(/Length/).fill("2");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(status).toContainText(/spaces available for your time/, { timeout: 15_000 });
+    await expect(status).toContainText(/No destination selected|Destination:/);
+    await expect(page.getByText(/Unauthorized/)).toHaveCount(0);
+  });
+
+  test("My location is reachable and does not throw", async ({ page }) => {
+    await page.route(/maps\.googleapis\.com/, (r) => r.abort());
+    await signIn(page);
+    await page.goto("/map");
+    await expect(page.getByRole("button", { name: "My location" })).toBeVisible();
+    await page.getByRole("button", { name: "My location" }).click();
+    await expect(page.getByText(/Unauthorized/)).toHaveCount(0);
+  });
+});
