@@ -37,7 +37,7 @@ export const REFUND_CONFIG = {
     payments_verify: 20,
     admin_refund: 30,
     /** Time-window searches per minute. */
-    search_window: 30,
+    search_window: 60,
     /** Mobile /api/public/* mutating endpoints (POST only), per minute. */
     mobile_profile: 30,
     mobile_vehicles: 30,

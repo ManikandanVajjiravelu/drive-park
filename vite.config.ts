@@ -1,4 +1,4 @@
-﻿import path from "node:path";
+import path from "node:path";
 import { defineConfig, loadEnv } from "vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import tailwindcss from "@tailwindcss/vite";
@@ -81,8 +81,16 @@ export default defineConfig(({ command, mode }) => {
         ? [
             nitro({
               preset: "cloudflare-module",
-              compatibilityDate: "2024-11-01",
-              cloudflare: { nodeCompat: true, deployConfig: true },
+              // process.env is populated from Worker vars/secrets only when nodejs_compat
+              // is enabled AND the compatibility date is on/after 2025-04-01.
+              compatibilityDate: "2025-04-01",
+              cloudflare: {
+                nodeCompat: true,
+                deployConfig: true,
+                // Nitro's generated config otherwise replaces the deployed version's
+                // bindings; keep the dashboard vars/secrets the Worker relies on.
+                wrangler: { keep_vars: true },
+              },
             }),
           ]
         : []),
