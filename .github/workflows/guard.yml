@@ -16,9 +16,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
+      - run: npm install -g bun
+      - run: bun install
       # Tracked secrets, .env files, lockfiles, seed/helper scripts, broken migrations, NUL bytes,
       # CRLF in the index: docs/WORKFLOW.md explains each rule.
       - run: node scripts/check-repo.mjs
       # Bad TypeScript and secrets are blocked before merging.
       - run: npx tsc --noEmit
+
