@@ -75,6 +75,8 @@ export type MapSortMode = "best" | "price" | "distance";
 
 export type Rankable = {
   available: boolean;
+  /** A window search that did not return this space. Never a verdict about the space itself. */
+  outside?: boolean;
   /** km from the anchor, or null when the position is unknown. */
   distance: number | null;
   /** The price shown on the pin: window total, or the listed rate. */
@@ -94,6 +96,9 @@ function num(value: number | null): number {
  */
 export function compareRankable(a: Rankable, b: Rankable, mode: MapSortMode): number {
   if (a.available !== b.available) return a.available ? -1 : 1;
+  const aOutside = a.outside ?? false;
+  const bOutside = b.outside ?? false;
+  if (aOutside !== bOutside) return aOutside ? 1 : -1;
   if (mode === "best") {
     return b.rating - a.rating || num(a.distance) - num(b.distance) || num(a.price) - num(b.price);
   }
@@ -126,6 +131,84 @@ export function isValidDuration(value: number, limits: DurationLimits): boolean 
   if (value < limits.min || value > limits.max) return false;
   const steps = value / limits.step;
   return Math.abs(steps - Math.round(steps)) < 1e-9;
+}
+
+/* --------------------------------------------------------------- window search */
+
+/** The one label the list, the pins and the info window use for a non-returned space. */
+export const WINDOW_OUTSIDE_LABEL = "Outside this search area";
+
+export type WindowVerdict = "available" | "unavailable" | "outside";
+
+/**
+ * A window search only speaks about the spaces it returned. A null result means "outside
+ * this search", never "unavailable", and an inactive window has no verdict at all.
+ */
+export function windowVerdict(
+  result: { available: boolean } | null | undefined,
+  windowActive: boolean,
+): WindowVerdict | null {
+  if (!windowActive) return null;
+  if (!result) return "outside";
+  return result.available ? "available" : "unavailable";
+}
+
+export type ArriveCheck = { ok: true } | { ok: false; message: string };
+
+export const ARRIVE_PAST_MS = 5 * 60_000;
+export const ARRIVE_FUTURE_MS = 90 * 24 * 60 * 60_000;
+
+/** "Now" is injectable so the boundaries are testable without freezing the clock. */
+export function validateArriveValue(value: string, now = Date.now()): ArriveCheck {
+  const ms = value ? Date.parse(value) : Number.NaN;
+  if (!Number.isFinite(ms)) return { ok: false, message: "Choose a valid arrival time." };
+  if (ms < now - ARRIVE_PAST_MS) {
+    return { ok: false, message: "Arrival time can't be more than 5 minutes in the past." };
+  }
+  if (ms > now + ARRIVE_FUTURE_MS) {
+    return { ok: false, message: "Arrival time can't be more than 90 days ahead." };
+  }
+  return { ok: true };
+}
+
+export type WindowQueryLike = {
+  startTime: string;
+  duration: number;
+  rateType: "hourly" | "daily" | "monthly";
+  lat: number;
+  lng: number;
+};
+
+/** The default a destination pick starts: arrive in 15 minutes, 2 hours, hourly. */
+export function defaultWindowQuery(anchor: LatLng, now = Date.now()): WindowQueryLike {
+  return {
+    startTime: new Date(now + 15 * 60_000).toISOString(),
+    duration: 2,
+    rateType: "hourly",
+    lat: anchor.lat,
+    lng: anchor.lng,
+  };
+}
+
+export type FitCandidate = { id: string; lat: number; lng: number; available: boolean };
+
+/** At most `limit` available spaces, nearest to the anchor first; ties keep input order. */
+export function nearestAvailablePoints(
+  anchor: LatLng,
+  candidates: readonly FitCandidate[],
+  limit = 8,
+): FitCandidate[] {
+  const capped = Math.max(0, Math.floor(limit));
+  return candidates
+    .filter((candidate) => candidate.available)
+    .map((candidate, index) => ({
+      candidate,
+      index,
+      distance: haversineKm(anchor, candidate),
+    }))
+    .sort((a, b) => a.distance - b.distance || a.index - b.index)
+    .slice(0, capped)
+    .map(({ candidate }) => candidate);
 }
 
 /* ------------------------------------------------------------------ filters */

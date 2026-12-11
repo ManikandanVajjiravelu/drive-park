@@ -11,19 +11,33 @@ import {
 } from "@/lib/google-maps";
 import { useTheme } from "next-themes";
 import { AlertTriangle } from "lucide-react";
-import { attachPlaceAutocomplete } from "@/lib/place-autocomplete";
-import { applyPlaceAutocompleteTheme } from "@/lib/place-autocomplete-theme";
+import {
+  applyPlaceAutocompleteTheme,
+  attachPlaceAutocomplete,
+  clearPlaceAutocomplete,
+} from "@/lib/place-autocomplete";
+import { WINDOW_OUTSIDE_LABEL, type LatLng } from "@/lib/map-helpers";
 
 /** Camera moves we make ourselves (initial center, destination select, pin focus). */
 const PROGRAMMATIC_MOVE_MS = 600;
 
 export type MapViewport = { lat: number; lng: number };
 
+export type MapFitRequest = {
+  id: string;
+  anchor: LatLng;
+  points: LatLng[];
+};
+
 export default function SlotMap({
   slots,
   center,
   onSelect,
   onDestinationChange,
+  destination,
+  here,
+  fitRequest,
+  onUserGesture,
   rate = "hourly",
   onShowList,
   windowPrices,
@@ -36,6 +50,14 @@ export default function SlotMap({
   center: [number, number];
   onSelect: (id: string) => void;
   onDestinationChange?: (loc: { lat: number; lng: number; label: string }) => void;
+  /** Single source of truth: null removes the pin and clears the typed text. */
+  destination?: { lat: number; lng: number; label: string } | null;
+  /** The driver's GPS fix, drawn as a dot plus accuracy circle. */
+  here?: { lat: number; lng: number; accuracyMeters: number } | null;
+  /** One fit per window search; the caller decides whether it is still welcome. */
+  fitRequest?: MapFitRequest | null;
+  /** A real user drag or zoom, as opposed to one of our own camera moves. */
+  onUserGesture?: () => void;
   /** Rate type whose listed price is shown on each pin. */
   rate?: RateKind;
   onShowList?: () => void;
@@ -58,7 +80,12 @@ export default function SlotMap({
   const mapRef = useRef<google.maps.Map | null>(null);
   const markersRef = useRef<Map<string, google.maps.Marker>>(new Map());
   const destMarkerRef = useRef<google.maps.Marker | null>(null);
+  const hereMarkerRef = useRef<google.maps.Marker | null>(null);
+  const hereCircleRef = useRef<google.maps.Circle | null>(null);
   const infoRef = useRef<google.maps.InfoWindow | null>(null);
+  const lastFitIdRef = useRef<string | null>(null);
+  /** Current outside/unavailable state per pin, read by the once-created click listeners. */
+  const pinStateRef = useRef(new Map<string, { outside: boolean; full: boolean }>());
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState<null | "load" | "auth">(null);
   const [attempt, setAttempt] = useState(0);
@@ -68,6 +95,10 @@ export default function SlotMap({
   // Callbacks live in refs so the map and its listeners are created exactly once.
   const onViewportChangeRef = useRef(onViewportChange);
   onViewportChangeRef.current = onViewportChange;
+  const onDestinationChangeRef = useRef(onDestinationChange);
+  onDestinationChangeRef.current = onDestinationChange;
+  const onUserGestureRef = useRef(onUserGesture);
+  onUserGestureRef.current = onUserGesture;
   const onPinClickRef = useRef(onPinClick);
   onPinClickRef.current = onPinClick;
   const onMapClickRef = useRef(onMapClick);
@@ -121,10 +152,19 @@ export default function SlotMap({
           onViewportChangeRef.current?.({ lat: at.lat(), lng: at.lng() });
         });
 
+        // A real drag always counts as the driver moving the camera. zoom_changed also fires
+        // for our own fit/centre calls, so it is ignored inside the programmatic window.
+        mapRef.current.addListener("dragstart", () => onUserGestureRef.current?.());
+        mapRef.current.addListener("zoom_changed", () => {
+          if (Date.now() < suppressIdleUntil.current) return;
+          onUserGestureRef.current?.();
+        });
+
         if (placeEl.current) {
           void attachPlaceAutocomplete(g, placeEl.current, {
             placeholder: "Search a destination",
             dark: isDark,
+            noClearButton: true,
             onPick: (pick) => {
               // A typed destination moves the camera on purpose: suppress the idle echo.
               markProgrammaticMove();
@@ -133,19 +173,9 @@ export default function SlotMap({
                 mapRef.current!.setCenter({ lat: pick.lat, lng: pick.lng });
                 mapRef.current!.setZoom(15);
               }
-              if (destMarkerRef.current) destMarkerRef.current.setMap(null);
-              destMarkerRef.current = new g.maps.Marker({
-                position: { lat: pick.lat, lng: pick.lng },
-                map: mapRef.current!,
-                icon: {
-                  url: pinIcon("#443A78", "#F2A522"),
-                  scaledSize: new g.maps.Size(40, 48),
-                  anchor: new g.maps.Point(20, 46),
-                },
-                title: pick.displayName ?? "Destination",
-                zIndex: 999,
-              });
-              onDestinationChange?.({
+              // The marker itself is driven by the `destination` prop, so clearing the
+              // destination in the parent removes it without a second source of truth.
+              onDestinationChangeRef.current?.({
                 lat: pick.lat,
                 lng: pick.lng,
                 label: pick.displayName ?? pick.formattedAddress ?? "Destination",
@@ -168,6 +198,7 @@ export default function SlotMap({
 
   function retry() {
     resetGoogleMapsLoader();
+    lastFitIdRef.current = null;
     setLoadError(null);
     setAttempt((n) => n + 1);
   }
@@ -178,6 +209,86 @@ export default function SlotMap({
       applyPlaceAutocompleteTheme(placeAutocompleteRef.current, isDark);
     }
   }, [isDark, ready]);
+
+  // Destination pin is derived from the prop, never from the pick event, so a parent
+  // `destination = null` both removes the pin and empties the widget's own input.
+  useEffect(() => {
+    if (!ready) return;
+    const g = (window as unknown as { google?: typeof google }).google;
+    destMarkerRef.current?.setMap(null);
+    destMarkerRef.current = null;
+    if (!destination) {
+      clearPlaceAutocomplete(placeAutocompleteRef.current);
+      return;
+    }
+    if (!g?.maps || !mapRef.current) return;
+    destMarkerRef.current = new g.maps.Marker({
+      position: { lat: destination.lat, lng: destination.lng },
+      map: mapRef.current,
+      icon: {
+        url: pinIcon("#443A78", "#F2A522"),
+        scaledSize: new g.maps.Size(40, 48),
+        anchor: new g.maps.Point(20, 46),
+      },
+      title: destination.label,
+      zIndex: 999,
+    });
+  }, [destination?.lat, destination?.lng, destination?.label, ready]);
+
+  // "You are here": a dot plus the GPS accuracy radius. Rebuilt only when the fix moves.
+  useEffect(() => {
+    if (!ready) return;
+    const g = (window as unknown as { google?: typeof google }).google;
+    hereCircleRef.current?.setMap(null);
+    hereCircleRef.current = null;
+    hereMarkerRef.current?.setMap(null);
+    hereMarkerRef.current = null;
+    if (!here || !g?.maps || !mapRef.current) return;
+    hereCircleRef.current = new g.maps.Circle({
+      center: { lat: here.lat, lng: here.lng },
+      radius: here.accuracyMeters,
+      map: mapRef.current,
+      fillColor: "#443A78",
+      fillOpacity: 0.12,
+      strokeColor: "#443A78",
+      strokeOpacity: 0.35,
+      strokeWeight: 1,
+      clickable: false,
+    });
+    hereMarkerRef.current = new g.maps.Marker({
+      position: { lat: here.lat, lng: here.lng },
+      map: mapRef.current,
+      title: "You are here",
+      zIndex: 1000,
+      icon: {
+        path: g.maps.SymbolPath.CIRCLE,
+        scale: 7,
+        fillColor: "#443A78",
+        fillOpacity: 1,
+        strokeColor: "#ffffff",
+        strokeWeight: 2,
+      },
+    });
+  }, [here?.lat, here?.lng, here?.accuracyMeters, ready]);
+
+  // One fit per window search. map.tsx only issues a new id for a new window (or an
+  // explicit re-anchor); refetches keep the same id, and a pan during the fetch withholds it.
+  useEffect(() => {
+    if (!ready || !fitRequest || lastFitIdRef.current === fitRequest.id) return;
+    const g = (window as unknown as { google?: typeof google }).google;
+    if (!g?.maps || !mapRef.current) return;
+    lastFitIdRef.current = fitRequest.id;
+    markProgrammaticMove();
+    if (fitRequest.points.length === 0) {
+      mapRef.current.setCenter(fitRequest.anchor);
+      mapRef.current.setZoom(15);
+      return;
+    }
+    const bounds = new g.maps.LatLngBounds();
+    bounds.extend(fitRequest.anchor);
+    for (const point of fitRequest.points) bounds.extend(point);
+    mapRef.current.fitBounds(bounds, { top: 80, right: 32, bottom: 80, left: 32 });
+  }, [fitRequest, ready]);
 
   /**
    * Google Maps only measures its container when told to, so a container that changes size
@@ -238,12 +349,21 @@ export default function SlotMap({
       const w = windowPrices?.get(s.id);
       const unit = rate === "hourly" ? "hour" : rate === "daily" ? "day" : "month";
       const isSelected = s.id === selectedId;
-      // A slot the search did not return has no window total and no verdict: keep showing
-      // its listed rate as an unknown, never as "unavailable".
-      const known = w != null && w.total != null;
+      // A slot the search did not return has no verdict: it is "outside this search area",
+      // drawn neutral and dimmed, never as a green/open space or as unavailable.
+      const known = w != null && w.available != null;
+      const outside = !!windowPrices && !known;
       const priceText = known ? `₹${w!.total}` : `₹${listed}`;
-      const unavailable = known ? w!.available === false : isFull;
-      const color = known ? (w!.available ? "#1FA35A" : "#8A8496") : isFull ? "#E85D3D" : "#1FA35A";
+      const unavailable = known ? w!.available === false : !outside && isFull;
+      const color = known
+        ? w!.available
+          ? "#1FA35A"
+          : "#8A8496"
+        : outside
+          ? "#8A8496"
+          : isFull
+            ? "#E85D3D"
+            : "#1FA35A";
       const pin = pricePinIcon(color, priceText, isDark ? "#F0ECF8" : "#241F3D");
       const icon = {
         url: pin.url,
@@ -253,25 +373,35 @@ export default function SlotMap({
       };
       const title = known
         ? `${s.name} · ${priceText} total for your time · ${w!.available ? "Available" : (w!.reasonText ?? "Not available")}`
-        : `${s.name} · listed rate ${priceText} per ${unit} · ${isFull ? "Full" : "Open"}${windowPrices ? " · not in this area's results" : ""}`;
+        : outside
+          ? `${s.name} · ${WINDOW_OUTSIDE_LABEL}`
+          : `${s.name} · listed rate ${priceText} per ${unit} · ${isFull ? "Full" : "Open"}`;
+      pinStateRef.current.set(s.id, { outside, full: isFull });
       let m = existing.get(s.id);
       if (!m) {
         m = new g.maps.Marker({
           position: { lat: s.lat, lng: s.lng },
           map: mapRef.current!,
           icon,
-          opacity: unavailable ? 0.55 : 1,
+          opacity: unavailable || outside ? 0.55 : 1,
           title,
         });
         m.addListener("click", () => {
           onPinClickRef.current?.(s.id);
           const ink = isDark ? "#F0ECF8" : "#2A2438";
           const sub = isDark ? "#a9a1c0" : "#6b6478";
+          const pinState = pinStateRef.current.get(s.id) ?? { outside: false, full: isFull };
+          const stateColor = pinState.outside ? "#8A8496" : pinState.full ? "#E85D3D" : "#1FA35A";
+          const stateText = pinState.outside
+            ? WINDOW_OUTSIDE_LABEL
+            : pinState.full
+              ? "Full"
+              : "Open";
           infoRef.current?.setContent(
             `<div style="font-family:Inter,sans-serif;min-width:180px;color:${ink}">
                <div style="font-weight:800">${escapeHtml(s.name)}</div>
                <div style="font-size:12px;color:${sub};margin-top:2px">${escapeHtml(s.approx_area || "")}</div>
-               <div style="margin-top:6px;font-weight:700">₹${s.hourly_rate}<span style="color:${sub};font-weight:500">/hr</span> · <span style="color:${isFull ? "#E85D3D" : "#1FA35A"}">${isFull ? "Full" : "Open"}</span></div>
+               <div style="margin-top:6px;font-weight:700">₹${s.hourly_rate}<span style="color:${sub};font-weight:500">/hr</span> · <span style="color:${stateColor}">${stateText}</span></div>
                <button id="usop-view-${s.id}" style="margin-top:8px;width:100%;background:#F2A522;color:#241F3D;border:none;padding:8px 10px;border-radius:8px;font-weight:700;cursor:pointer">View details</button>
              </div>`,
           );
@@ -286,7 +416,7 @@ export default function SlotMap({
       } else {
         m.setPosition({ lat: s.lat, lng: s.lng });
         m.setIcon(icon);
-        m.setOpacity(unavailable ? 0.55 : 1);
+        m.setOpacity(unavailable || outside ? 0.55 : 1);
         m.setTitle(title);
       }
       // Selected pin draws above the others; everything else keeps Google's default order.

@@ -1,5 +1,4 @@
 /// <reference types="google.maps" />
-import { applyPlaceAutocompleteTheme } from "@/lib/place-autocomplete-theme";
 
 /**
  * Thin wrapper around the Places API (New) PlaceAutocompleteElement.
@@ -8,6 +7,18 @@ import { applyPlaceAutocompleteTheme } from "@/lib/place-autocomplete-theme";
  * replacement is a self-contained web component with a closed shadow root: it renders its own
  * input, so callers hand us a mount container instead of an input ref.
  */
+
+/**
+ * The element renders inside a closed shadow root, so only the host properties Google
+ * documents can be themed: background-color, color and color-scheme. `color-scheme` is what
+ * flips the widget's internal palette between light and dark.
+ */
+export function applyPlaceAutocompleteTheme(
+  element: google.maps.places.PlaceAutocompleteElement,
+  dark: boolean,
+): void {
+  element.style.setProperty("color-scheme", dark ? "dark" : "light");
+}
 
 export type PlacePick = {
   lat: number;
@@ -22,6 +33,8 @@ export type PlacePick = {
 type AttachOptions = {
   placeholder: string;
   dark: boolean;
+  /** Hide Google's own X so the host owns the single clear path. */
+  noClearButton?: boolean;
   onPick: (pick: PlacePick) => void;
 };
 
@@ -44,6 +57,7 @@ export async function attachPlaceAutocomplete(
     const element = new places.PlaceAutocompleteElement({
       placeholder: options.placeholder,
       includedRegionCodes: ["in"],
+      noClearButton: options.noClearButton ?? false,
     });
 
     // The host element exposes background-color, color and color-scheme; everything inside
@@ -88,4 +102,15 @@ export async function attachPlaceAutocomplete(
     // Missing Places API (New) enablement or a blocked library: the map stays usable.
     return null;
   }
+}
+
+/**
+ * Clears the widget's own input. The element owns its text, so callers cannot clear it by
+ * resetting a React state value — this is the one supported way back to an empty box.
+ */
+export function clearPlaceAutocomplete(
+  element: google.maps.places.PlaceAutocompleteElement | null,
+): void {
+  if (!element) return;
+  element.value = "";
 }
