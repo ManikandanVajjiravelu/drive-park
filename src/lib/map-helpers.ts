@@ -46,8 +46,11 @@ export function viewportMoved(
   return distanceMetres(next, last) > toleranceM;
 }
 
-/** The driver's walking speed used for the "~4 min walk" label. */
+/** The driver's walking speed used for the short-distance walk estimate. */
 export const WALK_METRES_PER_MINUTE = 80;
+
+/** Beyond this, a pin's approximate position is too coarse to promise a walk. */
+export const WALK_LABEL_MAX_METRES = 1200;
 
 /** Ceiling minutes for a distance; null distance has no label. Never below one minute. */
 export function walkMinutes(metres: number | null | undefined): number | null {
@@ -55,18 +58,34 @@ export function walkMinutes(metres: number | null | undefined): number | null {
   return Math.max(1, Math.ceil(metres / WALK_METRES_PER_MINUTE));
 }
 
+/** Pins are approximate, so show 50 m steps and never round a real distance down to 0. */
+function roundedMetres(metres: number): number {
+  return Math.max(50, Math.round(metres / 50) * 50);
+}
+
 /**
- * "~4 min walk to <destination>", or "~4 min from you" when no destination is typed.
- * Distances stay internal: the list is sorted by them, the driver reads minutes.
+ * Short distances read as a rounded distance plus a walk estimate. Longer ones read as
+ * kilometres with no walking time — a 30 km "walk" is a lie, not a label.
+ *
+ *   ~400m - about 5 min walk to Phoenix Mall
+ *   ~800m - about 10 min walk                (no destination typed)
+ *   ~1.5 km to Phoenix Mall                   (no walking minutes)
  */
 export function walkTimeLabel(
   metres: number | null | undefined,
   destination?: string | null,
 ): string | null {
-  const minutes = walkMinutes(metres);
-  if (minutes == null) return null;
+  if (metres == null || !Number.isFinite(metres) || metres < 0) return null;
   const to = destination?.trim();
-  return to ? `~${minutes} min walk to ${to}` : `~${minutes} min from you`;
+  if (metres <= WALK_LABEL_MAX_METRES) {
+    const distance = roundedMetres(metres);
+    const minutes = walkMinutes(distance) ?? 1;
+    return to
+      ? `~${distance}m - about ${minutes} min walk to ${to}`
+      : `~${distance}m - about ${minutes} min walk`;
+  }
+  const km = (metres / 1000).toFixed(1);
+  return to ? `~${km} km to ${to}` : `~${km} km`;
 }
 
 /* ------------------------------------------------------------------ sorting */

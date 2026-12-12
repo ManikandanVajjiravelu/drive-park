@@ -96,15 +96,31 @@ describe("walk time label", () => {
     expect(walkMinutes(401)).toBe(6);
   });
 
-  it("labels with the destination when there is one", () => {
-    expect(walkTimeLabel(320, "Phoenix Mall")).toBe("~4 min walk to Phoenix Mall");
-    expect(walkTimeLabel(320, null)).toBe("~4 min from you");
-    expect(walkTimeLabel(320, "   ")).toBe("~4 min from you");
+  it("labels short distances in metres, with 'about' and walk minutes", () => {
+    expect(walkTimeLabel(400, "Phoenix Mall")).toBe("~400m - about 5 min walk to Phoenix Mall");
+    expect(walkTimeLabel(400, null)).toBe("~400m - about 5 min walk");
+    expect(walkTimeLabel(400, "   ")).toBe("~400m - about 5 min walk");
+  });
+
+  it("rounds to the nearest 50 m and never rounds a real distance to zero", () => {
+    expect(walkTimeLabel(0)).toBe("~50m - about 1 min walk");
+    expect(walkTimeLabel(320)).toBe("~300m - about 4 min walk");
+    expect(walkTimeLabel(430)).toBe("~450m - about 6 min walk");
+  });
+
+  it("switches to kilometres with no walking time beyond 1.2 km", () => {
+    expect(walkTimeLabel(1200)).toBe("~1200m - about 15 min walk");
+    expect(walkTimeLabel(1201)).toBe("~1.2 km");
+    expect(walkTimeLabel(1500, "Phoenix Mall")).toBe("~1.5 km to Phoenix Mall");
+    expect(walkTimeLabel(32_000)).toBe("~32.0 km");
   });
 
   it("has no label for an unknown distance", () => {
     expect(walkTimeLabel(null, "Phoenix Mall")).toBeNull();
     expect(walkTimeLabel(undefined)).toBeNull();
+    expect(walkTimeLabel(-1)).toBeNull();
+    expect(walkTimeLabel(Number.NaN)).toBeNull();
+    expect(walkTimeLabel(Number.POSITIVE_INFINITY)).toBeNull();
     expect(walkMinutes(Number.NaN)).toBeNull();
     expect(walkMinutes(-3)).toBeNull();
   });
