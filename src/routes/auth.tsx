@@ -150,9 +150,9 @@ function AuthPage() {
   async function signInWithGoogle() {
     setLoading(true);
     try {
-      // Supabase redirects the browser to Google's consent screen, then back to
-      // `redirectTo` with a session; this function does not resume after that.
-      const redirectTo = nextPath ? `${window.location.origin}${nextPath}` : window.location.origin;
+      // PKCE: Supabase returns a one-time code to the server callback, which exchanges it
+      // for cookies the middleware can read. Never redirect to the page that started auth.
+      const redirectTo = `${window.location.origin}/auth/callback`;
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: { redirectTo, queryParams: { prompt: "select_account" } },
