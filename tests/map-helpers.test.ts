@@ -7,7 +7,9 @@ import {
   MIN_COMPARABLES,
   SEARCH_RESULT_CAP,
   VIEWPORT_TOLERANCE_M,
+  buildDirectionsUrl,
   defaultWindowQuery,
+  detectDirectionsPlatform,
   facetCounts,
   haversineKm,
   isValidDuration,
@@ -123,6 +125,39 @@ describe("walk time label", () => {
     expect(walkTimeLabel(Number.POSITIVE_INFINITY)).toBeNull();
     expect(walkMinutes(Number.NaN)).toBeNull();
     expect(walkMinutes(-3)).toBeNull();
+  });
+});
+
+describe("directions URL", () => {
+  it("returns empty for missing or invalid coordinates", () => {
+    expect(buildDirectionsUrl(null, 80.2, "X", "other")).toBe("");
+    expect(buildDirectionsUrl(13.05, undefined, "X", "other")).toBe("");
+    expect(buildDirectionsUrl(Number.NaN, 80.2, "X", "other")).toBe("");
+    expect(buildDirectionsUrl(Number.POSITIVE_INFINITY, 80.2, "X", "other")).toBe("");
+  });
+
+  it("builds the Google Directions URL for non-iOS", () => {
+    expect(buildDirectionsUrl(13.05, 80.24, "Phoenix Mall", "other")).toBe(
+      "https://www.google.com/maps/dir/?api=1&destination=13.05,80.24",
+    );
+    expect(buildDirectionsUrl(-33.86, -151.2, null, "other")).toBe(
+      "https://www.google.com/maps/dir/?api=1&destination=-33.86,-151.2",
+    );
+  });
+
+  it("uses Apple Maps on iOS and encodes the label", () => {
+    expect(buildDirectionsUrl(13.05, 80.24, "Phoenix Mall & Spa", "ios")).toBe(
+      "maps://?q=Phoenix%20Mall%20%26%20Spa&ll=13.05,80.24",
+    );
+    expect(buildDirectionsUrl(13.05, 80.24, null, "ios")).toBe("maps://?q=13.05,80.24");
+    expect(buildDirectionsUrl(13.05, 80.24, "   ", "ios")).toBe("maps://?q=13.05,80.24");
+  });
+
+  it("detects iOS from the user agent only when asked", () => {
+    expect(detectDirectionsPlatform("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)")).toBe("ios");
+    expect(detectDirectionsPlatform("Mozilla/5.0 (iPad; CPU OS 18_0)")).toBe("ios");
+    expect(detectDirectionsPlatform("Mozilla/5.0 (Windows NT 10.0)")).toBe("other");
+    expect(detectDirectionsPlatform("")).toBe("other");
   });
 });
 

@@ -88,6 +88,40 @@ export function walkTimeLabel(
   return to ? `~${km} km to ${to}` : `~${km} km`;
 }
 
+/* ------------------------------------------------------------------ directions */
+
+export type DirectionsPlatform = "ios" | "other";
+
+/** iOS check is injectable so tests never depend on the test runner's user agent. */
+export function detectDirectionsPlatform(userAgent?: string | null): DirectionsPlatform {
+  const ua = userAgent ?? (typeof navigator !== "undefined" ? navigator.userAgent : "");
+  return /iPad|iPhone|iPod/.test(ua) ? "ios" : "other";
+}
+
+/**
+ * Deep link for driving directions to a pin.
+ * Coordinates are authoritative; the label is only used where the scheme supports it.
+ * Returns "" when coordinates are missing, so the caller can hide the button.
+ */
+export function buildDirectionsUrl(
+  lat: number | null | undefined,
+  lng: number | null | undefined,
+  label?: string | null,
+  platform: DirectionsPlatform = detectDirectionsPlatform(),
+): string {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return "";
+  const dest = `${lat},${lng}`;
+  const name = label?.trim();
+
+  if (platform === "ios") {
+    // Apple Maps: ll pins the coordinates, q supplies the encoded label.
+    return name ? `maps://?q=${encodeURIComponent(name)}&ll=${dest}` : `maps://?q=${dest}`;
+  }
+
+  // Google Maps Directions URL API: a coordinate destination keeps the pin exact.
+  return `https://www.google.com/maps/dir/?api=1&destination=${dest}`;
+}
+
 /* ------------------------------------------------------------------ sorting */
 
 export type MapSortMode = "best" | "price" | "distance";

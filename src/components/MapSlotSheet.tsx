@@ -1,5 +1,6 @@
-import { X } from "lucide-react";
+import { Navigation, X } from "lucide-react";
 import type { Slot } from "@/lib/queries";
+import { buildDirectionsUrl } from "@/lib/map-helpers";
 
 /**
  * The selected-space sheet that slides up over the map.
@@ -30,6 +31,8 @@ export function MapSlotSheet({
   onClose,
   className,
 }: MapSlotSheetProps) {
+  const directionsUrl = buildDirectionsUrl(slot.lat, slot.lng, slot.name);
+
   return (
     <div
       role="region"
@@ -85,13 +88,27 @@ export function MapSlotSheet({
       </div>
 
       <div className="px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
-        <button
-          type="button"
-          onClick={onOpen}
-          className="w-full rounded-2xl bg-primary py-3 font-bold text-primary-foreground"
-        >
-          View details
-        </button>
+        <div className="flex gap-2">
+          {directionsUrl && (
+            <a
+              href={directionsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Directions to ${slot.name}`}
+              className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-2xl border border-border py-3 text-sm font-semibold"
+            >
+              <Navigation className="h-4 w-4" aria-hidden />
+              Directions
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={onOpen}
+            className="min-h-11 flex-1 rounded-2xl bg-primary py-3 font-bold text-primary-foreground"
+          >
+            View details
+          </button>
+        </div>
       </div>
     </div>
   );
