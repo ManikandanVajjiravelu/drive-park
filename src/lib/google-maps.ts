@@ -114,12 +114,92 @@ export const USOP_MAP_STYLE_DARK: google.maps.MapTypeStyle[] = [
 export const mapStyleFor = (dark: boolean) => (dark ? USOP_MAP_STYLE_DARK : USOP_MAP_STYLE);
 
 // SVG pin as data URL
-export function pinIcon(color: string, stroke = "#241F3D") {
+export function pinIcon(color: string, stroke: string) {
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='36' height='44' viewBox='0 0 36 44'>
     <path d='M18 2 C9 2 2 9 2 18 c0 12 16 24 16 24 s16-12 16-24 C34 9 27 2 18 2 z' fill='${color}' stroke='${stroke}' stroke-width='2'/>
     <circle cx='18' cy='17' r='6' fill='${stroke}'/>
   </svg>`;
   return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+}
+
+/* --------------------------------------------------------------- pin visuals */
+
+/**
+ * Markers are SVG data URLs, so a CSS variable must be resolved to a concrete value —
+ * `var(--success)` inside an image would never see the page. Fallbacks are system
+ * colours, not brand hexes.
+ */
+export function cssToken(name: string, fallback: string): string {
+  if (typeof document === "undefined") return fallback;
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return value || fallback;
+}
+
+export type PinPalette = {
+  available: string;
+  taken: string;
+  outside: string;
+  selected: string;
+  ev: string;
+  ink: string;
+  text: string;
+};
+
+/** Read every pin colour once per render; never hard-code the Day/Night palette. */
+export function pinPalette(): PinPalette {
+  return {
+    available: cssToken("--success", "CanvasText"),
+    taken: cssToken("--destructive", "CanvasText"),
+    outside: cssToken("--muted-foreground", "GrayText"),
+    selected: cssToken("--primary", "Highlight"),
+    ev: cssToken("--accent", "Highlight"),
+    ink: cssToken("--foreground", "CanvasText"),
+    text: cssToken("--success-foreground", "Canvas"),
+  };
+}
+
+export type PinStatus = "available" | "taken" | "outside";
+
+/** One place decides what a pin communicates; outside always wins over availability. */
+export function pinStatus(input: { available: boolean; outside: boolean }): PinStatus {
+  if (input.outside) return "outside";
+  return input.available ? "available" : "taken";
+}
+
+/** Status glyphs are drawn paths, so they do not depend on an emoji font. */
+export function pinGlyphPath(status: PinStatus): string {
+  if (status === "available") return "M7 15 l3 3 l6 -7";
+  if (status === "taken") return "M8 11 l8 8 M16 11 l-8 8";
+  return "M8 15 h8";
+}
+
+/** Price bubble with a status glyph, an optional EV badge and a selected ring. */
+export function pricePinIcon(
+  status: PinStatus,
+  label: string,
+  palette: PinPalette,
+  opts: { selected?: boolean; ev?: boolean } = {},
+) {
+  const fill = palette[status];
+  const stroke = opts.selected ? palette.selected : palette.ink;
+  const strokeWidth = opts.selected ? 3 : 2;
+  const safeLabel = label.replace(/[<&>]/g, "");
+  const badge = opts.ev ? 16 : 0;
+  const w = Math.max(52, 24 + safeLabel.length * 8 + badge);
+  const textX = 14 + (w - 14 - badge) / 2;
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='38' viewBox='0 0 ${w} 38'>
+    <rect x='1' y='1' width='${w - 2}' height='26' rx='13' fill='${fill}' stroke='${stroke}' stroke-width='${strokeWidth}'/>
+    <path d='M${w / 2 - 6} 26 L${w / 2} 36 L${w / 2 + 6} 26 z' fill='${fill}' stroke='${stroke}' stroke-width='${strokeWidth}' stroke-linejoin='round'/>
+    <rect x='${w / 2 - 5}' y='22' width='10' height='5' fill='${fill}'/>
+    <path d='${pinGlyphPath(status)}' fill='none' stroke='${palette.text}' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/>
+    <text x='${textX}' y='18.5' text-anchor='middle' font-family='Arial,sans-serif' font-size='13' font-weight='800' fill='${palette.text}'>${safeLabel}</text>
+    ${
+      opts.ev
+        ? `<circle cx='${w - 11}' cy='10' r='7' fill='${palette.ev}'/><path d='M${w - 13} 6 l-3 5 h3 l-2 5 l5 -6 h-3 z' fill='${palette.ink}'/>`
+        : ""
+    }
+  </svg>`;
+  return { url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`, width: w };
 }
 
 /* -------------------------------------------------- pure helpers for the map screen */
@@ -148,18 +228,6 @@ export function distanceLabel(km: number): string {
     return `about ${r % 1 === 0 ? r.toFixed(0) : r.toFixed(1)} km`;
   }
   return `about ${Math.round(km)} km`;
-}
-
-/** Pin with a price label, as a data URL. */
-export function pricePinIcon(color: string, label: string, ink = "#241F3D") {
-  const w = Math.max(44, 14 + label.length * 8);
-  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='38' viewBox='0 0 ${w} 38'>
-    <rect x='1' y='1' width='${w - 2}' height='26' rx='13' fill='${color}' stroke='${ink}' stroke-width='2'/>
-    <path d='M${w / 2 - 6} 26 L${w / 2} 36 L${w / 2 + 6} 26 z' fill='${color}' stroke='${ink}' stroke-width='2' stroke-linejoin='round'/>
-    <rect x='${w / 2 - 5}' y='22' width='10' height='5' fill='${color}'/>
-    <text x='${w / 2}' y='18.5' text-anchor='middle' font-family='Arial,sans-serif' font-size='13' font-weight='800' fill='#ffffff'>${label.replace(/[<&>]/g, "")}</text>
-  </svg>`;
-  return { url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`, width: w };
 }
 
 /** Google calls window.gm_authFailure on key/billing/referrer problems. */

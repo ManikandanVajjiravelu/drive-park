@@ -5,6 +5,8 @@ import {
   mapStyleFor,
   onGoogleMapsAuthFailure,
   pinIcon,
+  pinPalette,
+  pinStatus,
   pricePinIcon,
   resetGoogleMapsLoader,
   type RateKind,
@@ -32,7 +34,6 @@ export type MapFitRequest = {
 export default function SlotMap({
   slots,
   center,
-  onSelect,
   onDestinationChange,
   destination,
   here,
@@ -48,7 +49,8 @@ export default function SlotMap({
 }: {
   slots: Slot[];
   center: [number, number];
-  onSelect: (id: string) => void;
+  /** @deprecated Pin taps open the existing sheet through `onPinClick`. */
+  onSelect?: (id: string) => void;
   onDestinationChange?: (loc: { lat: number; lng: number; label: string }) => void;
   /** Single source of truth: null removes the pin and clears the typed text. */
   destination?: { lat: number; lng: number; label: string } | null;
@@ -82,10 +84,7 @@ export default function SlotMap({
   const destMarkerRef = useRef<google.maps.Marker | null>(null);
   const hereMarkerRef = useRef<google.maps.Marker | null>(null);
   const hereCircleRef = useRef<google.maps.Circle | null>(null);
-  const infoRef = useRef<google.maps.InfoWindow | null>(null);
   const lastFitIdRef = useRef<string | null>(null);
-  /** Current outside/unavailable state per pin, read by the once-created click listeners. */
-  const pinStateRef = useRef(new Map<string, { outside: boolean; full: boolean }>());
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState<null | "load" | "auth">(null);
   const [attempt, setAttempt] = useState(0);
@@ -114,6 +113,9 @@ export default function SlotMap({
   };
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
+  // One computed-style pass per render, not one per pin. The marker effect depends on
+  // isDark, so a Day/Night switch rebuilds the pins with fresh token values.
+  const palette = pinPalette();
 
   useEffect(() => onGoogleMapsAuthFailure(() => setLoadError("auth")), []);
 
@@ -134,7 +136,6 @@ export default function SlotMap({
           gestureHandling: "greedy",
           clickableIcons: false,
         });
-        infoRef.current = new g.maps.InfoWindow();
 
         // Viewport reporting only. The search function is never called from here: the
         // driver's single request comes from the "search this area" pill in map.tsx,
@@ -226,14 +227,14 @@ export default function SlotMap({
       position: { lat: destination.lat, lng: destination.lng },
       map: mapRef.current,
       icon: {
-        url: pinIcon("#443A78", "#F2A522"),
+        url: pinIcon(palette.selected, palette.ev),
         scaledSize: new g.maps.Size(40, 48),
         anchor: new g.maps.Point(20, 46),
       },
       title: destination.label,
       zIndex: 999,
     });
-  }, [destination?.lat, destination?.lng, destination?.label, ready]);
+  }, [destination?.lat, destination?.lng, destination?.label, ready, isDark]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // "You are here": a dot plus the GPS accuracy radius. Rebuilt only when the fix moves.
   useEffect(() => {
@@ -248,9 +249,9 @@ export default function SlotMap({
       center: { lat: here.lat, lng: here.lng },
       radius: here.accuracyMeters,
       map: mapRef.current,
-      fillColor: "#443A78",
+      fillColor: palette.selected,
       fillOpacity: 0.12,
-      strokeColor: "#443A78",
+      strokeColor: palette.selected,
       strokeOpacity: 0.35,
       strokeWeight: 1,
       clickable: false,
@@ -263,13 +264,13 @@ export default function SlotMap({
       icon: {
         path: g.maps.SymbolPath.CIRCLE,
         scale: 7,
-        fillColor: "#443A78",
+        fillColor: palette.selected,
         fillOpacity: 1,
-        strokeColor: "#ffffff",
+        strokeColor: palette.text,
         strokeWeight: 2,
       },
     });
-  }, [here?.lat, here?.lng, here?.accuracyMeters, ready]);
+  }, [here?.lat, here?.lng, here?.accuracyMeters, ready, isDark]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // One fit per window search. map.tsx only issues a new id for a new window (or an
   // explicit re-anchor); refetches keep the same id, and a pan during the fetch withholds it.
@@ -355,28 +356,21 @@ export default function SlotMap({
       const outside = !!windowPrices && !known;
       const priceText = known ? `₹${w!.total}` : `₹${listed}`;
       const unavailable = known ? w!.available === false : !outside && isFull;
-      const color = known
-        ? w!.available
-          ? "#1FA35A"
-          : "#8A8496"
-        : outside
-          ? "#8A8496"
-          : isFull
-            ? "#E85D3D"
-            : "#1FA35A";
-      const pin = pricePinIcon(color, priceText, isDark ? "#F0ECF8" : "#241F3D");
+      const status = pinStatus({ available: !unavailable, outside });
+      const isEv = s.slot_type === "ev";
+      const pin = pricePinIcon(status, priceText, palette, { selected: isSelected, ev: isEv });
       const icon = {
         url: pin.url,
         // The selected pin is drawn slightly larger so the card/pin link is visible.
         scaledSize: new g.maps.Size(pin.width, isSelected ? 46 : 38),
         anchor: new g.maps.Point(pin.width / 2, isSelected ? 44 : 36),
       };
+      const evSuffix = isEv ? " · EV charging" : "";
       const title = known
-        ? `${s.name} · ${priceText} total for your time · ${w!.available ? "Available" : (w!.reasonText ?? "Not available")}`
+        ? `${s.name} · ${priceText} total for your time · ${w!.available ? "Available" : (w!.reasonText ?? "Not available")}${evSuffix}`
         : outside
-          ? `${s.name} · ${WINDOW_OUTSIDE_LABEL}`
-          : `${s.name} · listed rate ${priceText} per ${unit} · ${isFull ? "Full" : "Open"}`;
-      pinStateRef.current.set(s.id, { outside, full: isFull });
+          ? `${s.name} · ${WINDOW_OUTSIDE_LABEL}${evSuffix}`
+          : `${s.name} · listed rate ${priceText} per ${unit} · ${isFull ? "Full" : "Open"}${evSuffix}`;
       let m = existing.get(s.id);
       if (!m) {
         m = new g.maps.Marker({
@@ -386,32 +380,8 @@ export default function SlotMap({
           opacity: unavailable || outside ? 0.55 : 1,
           title,
         });
-        m.addListener("click", () => {
-          onPinClickRef.current?.(s.id);
-          const ink = isDark ? "#F0ECF8" : "#2A2438";
-          const sub = isDark ? "#a9a1c0" : "#6b6478";
-          const pinState = pinStateRef.current.get(s.id) ?? { outside: false, full: isFull };
-          const stateColor = pinState.outside ? "#8A8496" : pinState.full ? "#E85D3D" : "#1FA35A";
-          const stateText = pinState.outside
-            ? WINDOW_OUTSIDE_LABEL
-            : pinState.full
-              ? "Full"
-              : "Open";
-          infoRef.current?.setContent(
-            `<div style="font-family:Inter,sans-serif;min-width:180px;color:${ink}">
-               <div style="font-weight:800">${escapeHtml(s.name)}</div>
-               <div style="font-size:12px;color:${sub};margin-top:2px">${escapeHtml(s.approx_area || "")}</div>
-               <div style="margin-top:6px;font-weight:700">₹${s.hourly_rate}<span style="color:${sub};font-weight:500">/hr</span> · <span style="color:${stateColor}">${stateText}</span></div>
-               <button id="usop-view-${s.id}" style="margin-top:8px;width:100%;background:#F2A522;color:#241F3D;border:none;padding:8px 10px;border-radius:8px;font-weight:700;cursor:pointer">View details</button>
-             </div>`,
-          );
-          infoRef.current?.open({ map: mapRef.current!, anchor: m! });
-          g.maps.event.addListenerOnce(infoRef.current!, "domready", () => {
-            document
-              .getElementById(`usop-view-${s.id}`)
-              ?.addEventListener("click", () => onSelect(s.id));
-          });
-        });
+        // A pin tap has exactly one destination: the existing bottom sheet.
+        m.addListener("click", () => onPinClickRef.current?.(s.id));
         existing.set(s.id, m);
       } else {
         m.setPosition({ lat: s.lat, lng: s.lng });
@@ -430,7 +400,7 @@ export default function SlotMap({
         existing.delete(id);
       }
     });
-  }, [slots, ready, onSelect, isDark, rate, windowPrices, selectedId]);
+  }, [slots, ready, isDark, rate, windowPrices, selectedId]);
 
   // Focusing a card must not move the map unless its pin is actually off-screen.
   useEffect(() => {
@@ -489,12 +459,5 @@ export default function SlotMap({
         <div ref={placeEl} className="w-full [&_gmp-place-autocomplete]:w-full" />
       </div>
     </div>
-  );
-}
-
-function escapeHtml(s: string) {
-  return s.replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!,
   );
 }
