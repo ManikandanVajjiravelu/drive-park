@@ -38,3 +38,18 @@ export function shellState(input: {
   if (input.isError || !input.hasProfile) return "session-lost";
   return "ready";
 }
+
+/**
+ * Whether the browser is holding a Supabase session cookie at all.
+ *
+ * Password and OTP sign-in write the session with `document.cookie`. If a privacy
+ * setting, an extension or an iframe context blocks that, sign-in still "succeeds" and
+ * every later read is anonymous — so the caller checks this before navigating and says
+ * what happened. Accepts the chunked names (`…-auth-token.0`) as well as the plain one.
+ */
+const SESSION_COOKIE = /(?:^|;\s*)sb-[^=;]*?-auth-token(?:\.\d+)?=/;
+
+export function sessionCookiePresent(cookieHeader: string | null | undefined): boolean {
+  if (typeof cookieHeader !== "string" || cookieHeader.length === 0) return false;
+  return SESSION_COOKIE.test(cookieHeader);
+}

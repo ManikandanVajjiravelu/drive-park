@@ -4,6 +4,7 @@ import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { safeNextPath } from "@/lib/safe-next";
+import { sessionCookiePresent } from "@/lib/session";
 import { ValidatedField } from "@/components/ValidatedField";
 import {
   nameSchema,
@@ -100,11 +101,20 @@ function AuthPage() {
    * login loop.
    */
   async function goNextWhenStored() {
-    if (await sessionIsStored()) {
-      goNext();
+    if (!(await sessionIsStored())) {
+      toast.error("Signed in, but the session could not be saved. Allow cookies and try again.");
       return;
     }
-    toast.error("Signed in, but the session could not be saved. Allow cookies and try again.");
+    // A session in memory is not a session the next page load can read. Password and OTP
+    // sign-in write this cookie from the browser, so a blocked cookie looks like success
+    // and then behaves like being signed out.
+    if (!sessionCookiePresent(document.cookie)) {
+      toast.error(
+        "Login succeeded, but the browser blocked the session cookie. Please check your privacy settings or try a different browser.",
+      );
+      return;
+    }
+    goNext();
   }
 
   async function submit(e: React.FormEvent) {
@@ -175,7 +185,10 @@ function AuthPage() {
     try {
       // PKCE: Supabase returns a one-time code to the server callback, which exchanges it
       // for cookies the middleware can read. Never redirect to the page that started auth.
-      const redirectTo = `${window.location.origin}/auth/callback`;
+      // `next` is carried through and validated again inside the callback.
+      const redirectTo = nextPath
+        ? `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath)}`
+        : `${window.location.origin}/auth/callback`;
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: { redirectTo, queryParams: { prompt: "select_account" } },
