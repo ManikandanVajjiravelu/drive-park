@@ -409,15 +409,20 @@ function ActiveCard({
           <MessageCircle className="w-3.5 h-3.5" />
           Message
         </Link>
-        <a
-          href={`https://www.google.com/maps/dir/?api=1&destination=${slot.lat},${slot.lng}`}
-          target="_blank"
-          rel="noreferrer"
-          className="rounded-xl bg-foreground text-background py-2 text-xs font-semibold flex items-center justify-center gap-1"
-        >
-          <Navigation2 className="w-3.5 h-3.5" />
-          Route
-        </a>
+        {/* Only the unlocked address: `get_slots_private` supplies it for a fully paid
+            booking, so its presence is the entitlement check. Never fall back to the
+            coordinates — they are approximate when the RPC declined. */}
+        {slot.full_address && (
+          <a
+            href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(slot.full_address)}`}
+            target="_blank"
+            rel="noreferrer"
+            className="rounded-xl bg-foreground text-background py-2 text-xs font-semibold flex items-center justify-center gap-1"
+          >
+            <Navigation2 className="w-3.5 h-3.5" />
+            Route
+          </a>
+        )}
       </div>
       <div className="mt-2 grid grid-cols-3 gap-2">
         <button
