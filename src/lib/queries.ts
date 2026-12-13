@@ -1,5 +1,6 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { currentUser } from "@/lib/session";
 import type { Database } from "@/integrations/supabase/types";
 import type { BayInput } from "@/lib/bay-layout";
 import type { QuoteReason } from "@/lib/quote";
@@ -206,10 +207,11 @@ export const useMyVehicles = () => useQuery(myVehiclesQuery());
 export const profileQuery = () =>
   queryOptions({
     queryKey: ["profile"],
+    // Surface a failure immediately: the shell shows "session ended", and three retries
+    // of a rejected token would only delay that.
+    retry: false,
     queryFn: async (): Promise<Profile | null> => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const user = await currentUser();
       if (!user) return null;
       const { data, error } = await supabase
         .from("profiles")

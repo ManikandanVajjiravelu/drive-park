@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { billedAmount } from "@/lib/money";
 import { ownerCanResolve, refundDuePaise } from "@/lib/disputes-window";
 import { supabase } from "@/integrations/supabase/client";
+import { currentUser } from "@/lib/session";
 import { SLOT_COLUMNS, withPrivate } from "@/lib/queries";
 import type { Database } from "@/integrations/supabase/types";
 import type { Database as AugmentedDatabase } from "@/types/supabase-augment";
@@ -24,9 +25,7 @@ export const isAdminQuery = () =>
   queryOptions({
     queryKey: ["is-admin"],
     queryFn: async (): Promise<boolean> => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const user = await currentUser();
       if (!user) return false;
       const { data, error } = await supabase
         .from("user_roles")

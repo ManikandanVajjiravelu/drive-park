@@ -9,6 +9,7 @@ import { useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useProfile } from "@/lib/queries";
 import { guardDecision, signInNext } from "@/lib/guard-decision";
+import { shellState } from "@/lib/session";
 import { BottomTabs } from "@/components/BottomTabs";
 import { DesktopSidebar } from "@/components/DesktopSidebar";
 import { useQueryClient } from "@tanstack/react-query";
@@ -41,7 +42,16 @@ export const Route = createFileRoute("/_authenticated")({
 });
 
 function Shell() {
-  const { data: profile, isLoading } = useProfile();
+  const {
+    data: profile,
+    isPending: profilePending,
+    isError: profileError,
+  } = useProfile();
+  const state = shellState({
+    isPending: profilePending,
+    isError: profileError,
+    hasProfile: Boolean(profile),
+  });
   const router = useRouter();
   const qc = useQueryClient();
   // The booking screen owns the bottom of the viewport (sticky checkout bar). Both
@@ -61,10 +71,50 @@ function Shell() {
     return () => sub.subscription.unsubscribe();
   }, [router, qc]);
 
-  if (isLoading || !profile) {
+  if (state === "loading") {
     return (
       <div className="mobile-shell flex items-center justify-center">
         <div className="text-sm text-muted-foreground">Loading…</div>
+      </div>
+    );
+  }
+
+  // A settled query with no profile is not loading: it means no usable session
+  // (missing row, rejected token, failed read). Saying so beats an endless spinner.
+  if (state === "session-lost" || !profile) {
+    return (
+      <div className="mobile-shell flex flex-col items-center justify-center gap-3 px-6 text-center">
+        <p className="text-sm font-semibold">We couldn&apos;t load your account</p>
+        <p className="text-xs text-muted-foreground">
+          Your session may have ended. Try again, or sign in once more to pick up where you left
+          off.
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => qc.invalidateQueries({ queryKey: ["profile"] })}
+            className="min-h-11 rounded-full border border-border px-5 text-sm font-semibold"
+          >
+            Try again
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              qc.clear();
+              await supabase.auth.signOut();
+              router.navigate({
+                to: "/auth",
+                search: {
+                  next: signInNext(window.location.pathname, window.location.search),
+                },
+                replace: true,
+              });
+            }}
+            className="min-h-11 rounded-full bg-primary px-5 text-sm font-bold text-primary-foreground"
+          >
+            Sign in again
+          </button>
+        </div>
       </div>
     );
   }
