@@ -56,6 +56,12 @@ function sanitizeNext(next: string | undefined): string | null {
   return safeNextPath(next);
 }
 
+/** True when the client can read the session it just stored. */
+async function sessionIsStored(): Promise<boolean> {
+  const { data, error } = await supabase.auth.getSession();
+  return !error && Boolean(data.session);
+}
+
 function AuthPage() {
   const search = Route.useSearch();
   const navigate = useNavigate();
@@ -85,6 +91,20 @@ function AuthPage() {
   function goNext() {
     if (nextPath) window.location.href = nextPath;
     else navigate({ to: "/home" });
+  }
+
+  /**
+   * A sign-in call resolves after the client has stored the session, but "after" is
+   * not a guarantee. Confirm it is readable before navigating, so a missing session
+   * surfaces here as an error instead of bouncing off the guard and looking like a
+   * login loop.
+   */
+  async function goNextWhenStored() {
+    if (await sessionIsStored()) {
+      goNext();
+      return;
+    }
+    toast.error("Signed in, but the session could not be saved. Allow cookies and try again.");
   }
 
   async function submit(e: React.FormEvent) {
@@ -118,13 +138,13 @@ function AuthPage() {
             type: "email",
           });
           if (error) throw error;
-          goNext();
+          await goNextWhenStored();
         }
       } else if (mode === "signup") {
         const emailRedirectTo = nextPath
           ? `${window.location.origin}${nextPath}`
           : window.location.origin;
-        const { error } = await supabase.auth.signUp({
+        const { data: signUpData, error } = await supabase.auth.signUp({
           email,
           password,
           options: {
@@ -134,11 +154,14 @@ function AuthPage() {
         });
         if (error) throw error;
         toast.success("Account created");
-        goNext();
+        // With email confirmation on, signUp returns no session yet: that flow finishes
+        // through the confirmation link, so there is nothing stored to verify here.
+        if (signUpData.session) await goNextWhenStored();
+        else goNext();
       } else {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
-        goNext();
+        await goNextWhenStored();
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Auth failed");

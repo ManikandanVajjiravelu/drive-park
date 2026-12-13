@@ -62,9 +62,18 @@ function createSupabaseClient() {
   // createBrowserClient always persists the session in cookies (PKCE), so server
   // middleware can read it. It ignores auth.storage, which is why the preview broker
   // was removed; production usop.in is the only target.
+  //
+  // The flow is stated rather than inherited from defaults: this client is the only
+  // place a refresh token can be written back, so it must keep auto-refreshing.
   return createBrowserClient<Database>(supabaseUrl, supabaseKey, {
     global: {
       fetch: createSupabaseFetch(supabaseKey),
+    },
+    auth: {
+      flowType: "pkce",
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
     },
   });
 }

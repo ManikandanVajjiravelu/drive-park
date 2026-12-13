@@ -140,85 +140,99 @@ export const requireSupabaseAuth = createMiddleware({ type: "function" }).server
   },
 );
 
+function decodeBase64Url(input: string): string {
+  const normalised = input.replace(/-/g, "+").replace(/_/g, "/");
+  const padding = (4 - (normalised.length % 4)) % 4;
+  const binary = atob(normalised + "=".repeat(padding));
+  return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
+}
+
 /**
- * Resolve who is calling, or nobody. Never throws.
+ * The `sub` of a JWT that has the right shape, or null.
  *
- * Used by public server functions that want a per-caller rate-limit bucket without
- * turning guests away. A token that cannot be verified is treated as anonymous, so
- * this can only ever grant the weaker identity — `requireSupabaseAuth` still guards
- * every authenticated route.
+ * Deliberately structural only: three dot-separated segments, base64url JSON in the
+ * middle, non-empty `sub`. The signature is NOT verified and `exp` is NOT enforced,
+ * because the sole consumer is a rate-limit bucket name. Never use this to grant
+ * access — `requireSupabaseAuth` remains the only gate.
  */
-async function resolveOptionalUserId(): Promise<string | null> {
-  const request = getRequest();
-  if (!request?.headers) return null;
-
-  const supabaseUrl = process.env.SUPABASE_URL;
-  const supabaseKey = process.env.SUPABASE_PUBLISHABLE_KEY;
-  // Unconfigured deployment: anonymous, but never a throw on a public path.
-  if (!supabaseUrl || !supabaseKey) return null;
-
+export function userIdFromAccessToken(token: string | null | undefined): string | null {
+  if (typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
   try {
-    const cookies = getCookies();
-    const authHeader = request.headers.get("authorization") ?? "";
-    const bearerToken = authHeader.startsWith("Bearer ")
-      ? authHeader.slice("Bearer ".length).trim()
-      : "";
-    const hasCookieSession = Object.keys(cookies).length > 0;
+    const payload: unknown = JSON.parse(decodeBase64Url(parts[1]));
+    if (!payload || typeof payload !== "object") return null;
+    const sub = (payload as { sub?: unknown }).sub;
+    return typeof sub === "string" && sub.length > 0 ? sub : null;
+  } catch {
+    return null;
+  }
+}
 
-    // Fast path for the common case: an anonymous request carries neither a session
-    // cookie nor a bearer token, so there is nothing to verify. Without this every
-    // guest search would pay a Supabase round trip just to learn it is anonymous.
-    if (!hasCookieSession && bearerToken.length === 0) return null;
+/** Cookies written by `@supabase/ssr`, possibly chunked: `sb-<ref>-auth-token`, `.0`, `.1`. */
+const AUTH_COOKIE_NAME = /^(sb-.*-auth-token)(?:\.(\d+))?$/;
 
-    // PKCE sessions live in cookies. `setAll` is deliberately a no-op: a public read
-    // has no business adding a Set-Cookie to the response, and the caller only needs
-    // the identity for rate limiting.
-    if (hasCookieSession) {
-      const cookieClient = createServerClient<Database>(supabaseUrl, supabaseKey, {
-        cookies: {
-          getAll: () => Object.entries(cookies).map(([name, value]) => ({ name, value })),
-          setAll: () => {},
-        },
-      });
+function readCookieSession(jar: Record<string, string>): string | null {
+  const groups = new Map<string, { index: number; value: string }[]>();
+  for (const [name, value] of Object.entries(jar)) {
+    const match = AUTH_COOKIE_NAME.exec(name);
+    if (!match) continue;
+    const list = groups.get(match[1]) ?? [];
+    list.push({ index: match[2] ? Number(match[2]) : 0, value });
+    groups.set(match[1], list);
+  }
+  for (const parts of groups.values()) {
+    parts.sort((a, b) => a.index - b.index);
+    const raw = parts.map((part) => part.value).join("");
+    if (raw.length > 0) return raw;
+  }
+  return null;
+}
 
-      const { data: cookieClaims } = await cookieClient.auth.getClaims();
-      if (cookieClaims?.claims?.sub) return cookieClaims.claims.sub;
-    }
-
-    // Bearer fallback for the mobile API, matching `requireSupabaseAuth`.
-    if (bearerToken.split(".").length !== 3) return null;
-
-    const bearerClient = createClient<Database>(supabaseUrl, supabaseKey, {
-      global: {
-        fetch: createSupabaseFetch(supabaseKey),
-        headers: {
-          Authorization: `Bearer ${bearerToken}`,
-        },
-      },
-      auth: {
-        storage: undefined,
-        persistSession: false,
-        autoRefreshToken: false,
-      },
-    });
-
-    const { data: bearerClaims } = await bearerClient.auth.getClaims(bearerToken);
-    return bearerClaims?.claims?.sub ?? null;
+/** A session cookie holds raw JSON, or `base64-` followed by base64url JSON. */
+function accessTokenFromCookieValue(raw: string): string | null {
+  try {
+    const text = raw.startsWith("base64-") ? decodeBase64Url(raw.slice("base64-".length)) : raw;
+    const parsed = JSON.parse(text) as { access_token?: unknown } | null;
+    return typeof parsed?.access_token === "string" ? parsed.access_token : null;
   } catch {
     return null;
   }
 }
 
 /**
+ * Resolve who is calling, or nobody. Never throws, never touches the network.
+ *
+ * No Supabase client is constructed here on purpose. Every client helper that can read
+ * a session (`getSession`, `getClaims`) may refresh an expired token — and a public
+ * endpoint has nowhere to persist the rotated refresh token, which revokes the one the
+ * browser still holds and signs the user out. So the token is decoded locally instead.
+ */
+function resolveOptionalUserId(): string | null {
+  const request = getRequest();
+  if (!request?.headers) return null;
+
+  const cookieSession = readCookieSession(getCookies());
+  const fromCookie = userIdFromAccessToken(
+    cookieSession ? accessTokenFromCookieValue(cookieSession) : null,
+  );
+  if (fromCookie) return fromCookie;
+
+  // Bearer fallback for the mobile API, matching `requireSupabaseAuth`.
+  const header = request.headers.get("authorization") ?? "";
+  if (!header.startsWith("Bearer ")) return null;
+  return userIdFromAccessToken(header.slice("Bearer ".length).trim());
+}
+
+/**
  * Never-throwing companion to `requireSupabaseAuth` for public server functions.
  *
- * Two deliberate differences from `requireSupabaseAuth`: it returns `{ userId: null }`
- * instead of throwing, and it never writes refreshed cookies. Everything else — the
- * inert-env placeholders, the cookie-then-bearer order, the one-warn-per-process log —
- * is unchanged.
+ * Differences from `requireSupabaseAuth`: it returns `{ userId: null }` instead of
+ * throwing, it never writes cookies, and it never refreshes a token. The identity it
+ * yields is structural only and is used for rate-limit bucketing, nothing else.
  *
  * Added manually to a generated file — a codegen rerun must re-apply this.
  */
 export const optionalSupabaseAuth = createMiddleware({ type: "function" }).server(
-  async ({ next }) => next({ context: { userId: await resolveOptionalUserId() } }),
+  async ({ next }) => next({ context: { userId: resolveOptionalUserId() } }),
 );

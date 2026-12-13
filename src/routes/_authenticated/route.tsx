@@ -8,16 +8,34 @@ import {
 import { useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useProfile } from "@/lib/queries";
+import { guardDecision, signInNext } from "@/lib/guard-decision";
 import { BottomTabs } from "@/components/BottomTabs";
 import { DesktopSidebar } from "@/components/DesktopSidebar";
 import { useQueryClient } from "@tanstack/react-query";
 
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
-  beforeLoad: async () => {
-    const { data, error } = await supabase.auth.getUser();
-    if (error || !data.user) throw redirect({ to: "/auth" });
-    return { userId: data.user.id };
+  beforeLoad: async ({ location }) => {
+    // Cookie-local read only. `getUser()` used to make a network call to
+    // /auth/v1/user here, and a 401 from it both destroyed the stored session and
+    // redirected to /auth — so one rejected token became a permanent login loop.
+    const { data, error } = await supabase.auth.getSession();
+    const decision = guardDecision({
+      hasSession: Boolean(data.session),
+      readFailed: Boolean(error),
+    });
+
+    if (decision.action === "redirect") {
+      if (decision.reason === "unreadable") {
+        console.warn("[auth] session could not be read; redirecting to /auth");
+      }
+      throw redirect({
+        to: "/auth",
+        search: { next: signInNext(location.pathname, location.searchStr ?? "") },
+      });
+    }
+
+    return { userId: data.session!.user.id };
   },
   component: Shell,
 });
