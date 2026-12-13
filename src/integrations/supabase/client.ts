@@ -6,6 +6,38 @@ function isNewSupabaseApiKey(value: string): boolean {
   return value.startsWith("sb_publishable_") || value.startsWith("sb_secret_");
 }
 
+let unauthorizedHandler: (() => void) | null = null;
+
+/**
+ * Registered by `session.ts` so this module never imports it back (no cycle).
+ */
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+function requestUrl(input: RequestInfo | URL): string {
+  if (typeof input === "string") return input;
+  if (typeof URL !== "undefined" && input instanceof URL) return input.toString();
+  if (typeof Request !== "undefined" && input instanceof Request) return input.url;
+  return "";
+}
+
+/**
+ * PostgREST only. A 401 from `/auth/v1/*` means a wrong password or a failed refresh —
+ * signing the user out for that would turn a typo into a logout loop.
+ */
+function isRestRequest(input: RequestInfo | URL): boolean {
+  return requestUrl(input).includes("/rest/v1/");
+}
+
+function notifyUnauthorized(): void {
+  try {
+    unauthorizedHandler?.();
+  } catch {
+    // A diagnostic hook must never break the response it was observing.
+  }
+}
+
 function createSupabaseFetch(supabaseKey: string): typeof fetch {
   return (input, init) => {
     const headers = new Headers(
@@ -25,7 +57,12 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
     }
 
     headers.set("apikey", supabaseKey);
-    return fetch(input, { ...init, headers });
+    return fetch(input, { ...init, headers }).then((response) => {
+      // A PostgREST 401 means the access token was rejected even though the session
+      // cookie is still there: the app would otherwise sit in limbo with a dead token.
+      if (response.status === 401 && isRestRequest(input)) notifyUnauthorized();
+      return response;
+    });
   };
 }
 

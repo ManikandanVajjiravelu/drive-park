@@ -1,5 +1,6 @@
 import type { User } from "@supabase/supabase-js";
-import { supabase } from "@/integrations/supabase/client";
+import { setUnauthorizedHandler, supabase } from "@/integrations/supabase/client";
+import { safeNextPath } from "./safe-next";
 
 /**
  * The signed-in user, read from the local session store.
@@ -53,3 +54,80 @@ export function sessionCookiePresent(cookieHeader: string | null | undefined): b
   if (typeof cookieHeader !== "string" || cookieHeader.length === 0) return false;
   return SESSION_COOKIE.test(cookieHeader);
 }
+
+export type SessionDiagnosis = "ok" | "no-session" | "cookie-unreadable" | "token-rejected";
+
+/**
+ * Name the state the app is in, from facts the caller already has. Pure, and it never
+ * sees a cookie value — only whether one is there.
+ *
+ * `token-rejected` is the limbo case: the cookie and the session are both present, but
+ * PostgREST answered 401, so every query will fail while the local session looks fine.
+ */
+export function diagnoseSession(input: {
+  hasDocument: boolean;
+  hasCookie: boolean;
+  hasSession: boolean;
+  restStatus?: number | null;
+}): SessionDiagnosis {
+  // On the server there is no `document.cookie`, so a missing session says nothing
+  // about the browser's cookie — do not blame the cookie there.
+  if (!input.hasDocument) return input.hasSession ? "ok" : "no-session";
+  if (!input.hasCookie && !input.hasSession) return "no-session";
+  if (input.hasSession && input.restStatus === 401) return "token-rejected";
+  if (!input.hasSession) return "cookie-unreadable";
+  return "ok";
+}
+
+let forceSignOutInFlight = false;
+
+/**
+ * Clear the local session and start over at `/auth`.
+ *
+ * Deliberately destructive and deliberately offline: `scope: "local"` removes the
+ * stored session without calling the logout endpoint, which the dead token would
+ * reject anyway. The redirect uses `location.replace` so no router state or query
+ * cache survives the reset.
+ */
+export async function forceSignOut(
+  reason: string,
+  detail?: { restStatus?: number | null },
+): Promise<void> {
+  if (forceSignOutInFlight) return;
+  if (typeof window === "undefined") return;
+  // Already signing in: do not bounce the page the user is typing into.
+  if (window.location.pathname.startsWith("/auth")) return;
+
+  forceSignOutInFlight = true;
+  const next = safeNextPath(`${window.location.pathname}${window.location.search}`) ?? "/home";
+
+  let hasSession = false;
+  try {
+    const { data } = await supabase.auth.getSession();
+    hasSession = Boolean(data.session);
+  } catch {
+    // Unreadable session is itself a reason to sign out.
+  }
+
+  const state = diagnoseSession({
+    hasDocument: true,
+    hasCookie: sessionCookiePresent(document.cookie),
+    hasSession,
+    restStatus: detail?.restStatus ?? null,
+  });
+  console.warn(`[auth] forcing sign-out (${state}): ${reason}`);
+
+  try {
+    await supabase.auth.signOut({ scope: "local" });
+  } catch (error) {
+    // A failed clear must not block the redirect: the page reset is the real recovery.
+    console.warn("[auth] local sign-out failed; continuing to /auth", error);
+  } finally {
+    window.location.replace(`/auth?next=${encodeURIComponent(next)}`);
+  }
+}
+
+// Wired here rather than in `client.ts` so the fetch wrapper stays free of auth policy.
+setUnauthorizedHandler(() => {
+  void forceSignOut("PostgREST rejected the access token", { restStatus: 401 });
+});

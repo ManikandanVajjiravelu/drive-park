@@ -9,7 +9,7 @@ import { useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useProfile } from "@/lib/queries";
 import { guardDecision, signInNext } from "@/lib/guard-decision";
-import { shellState } from "@/lib/session";
+import { forceSignOut, shellState } from "@/lib/session";
 import { BottomTabs } from "@/components/BottomTabs";
 import { DesktopSidebar } from "@/components/DesktopSidebar";
 import { useQueryClient } from "@tanstack/react-query";
@@ -99,16 +99,11 @@ function Shell() {
           </button>
           <button
             type="button"
-            onClick={async () => {
+            onClick={() => {
               qc.clear();
-              await supabase.auth.signOut();
-              router.navigate({
-                to: "/auth",
-                search: {
-                  next: signInNext(window.location.pathname, window.location.search),
-                },
-                replace: true,
-              });
+              // Clears the poisoned local session (offline) and replaces the page, so no
+              // router state or query cache survives into the next sign-in.
+              void forceSignOut("user asked to sign in again");
             }}
             className="min-h-11 rounded-full bg-primary px-5 text-sm font-bold text-primary-foreground"
           >

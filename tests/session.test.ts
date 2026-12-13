@@ -1,15 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getSession } = vi.hoisted(() => ({ getSession: vi.fn() }));
+const { getSession, setUnauthorizedHandler } = vi.hoisted(() => ({
+  getSession: vi.fn(),
+  setUnauthorizedHandler: vi.fn(),
+}));
 
 // The mock deliberately has no `getUser`: if anything reintroduces it, these tests fail
 // with a TypeError instead of quietly going back to the network.
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: { auth: { getSession } },
+  setUnauthorizedHandler,
 }));
 
 import { supabase } from "@/integrations/supabase/client";
-import { currentUser, sessionCookiePresent, shellState } from "../src/lib/session";
+import {
+  currentUser,
+  diagnoseSession,
+  sessionCookiePresent,
+  shellState,
+} from "../src/lib/session";
 import { serializeCookie } from "../src/lib/cookies";
 
 const user = { id: "user-1", email: "driver@example.com" };
@@ -113,5 +122,47 @@ describe("serializeCookie", () => {
     expect(serializeCookie("k", "v", { maxAge: 3600, expires, domain: "usop.in" })).toBe(
       "k=v; Path=/; Domain=usop.in; Max-Age=3600; Expires=Tue, 01 Jan 2030 00:00:00 GMT",
     );
+  });
+});
+
+describe("diagnoseSession", () => {
+  it("reports no-session when there is neither a cookie nor a session", () => {
+    expect(
+      diagnoseSession({ hasDocument: true, hasCookie: false, hasSession: false }),
+    ).toBe("no-session");
+  });
+
+  it("reports cookie-unreadable when the cookie exists but no session came back", () => {
+    expect(
+      diagnoseSession({ hasDocument: true, hasCookie: true, hasSession: false }),
+    ).toBe("cookie-unreadable");
+  });
+
+  it("reports token-rejected for the limbo state: cookie, session, and a 401", () => {
+    expect(
+      diagnoseSession({ hasDocument: true, hasCookie: true, hasSession: true, restStatus: 401 }),
+    ).toBe("token-rejected");
+  });
+
+  it("reports ok when the session is present and nothing was rejected", () => {
+    expect(diagnoseSession({ hasDocument: true, hasCookie: true, hasSession: true })).toBe("ok");
+    expect(
+      diagnoseSession({ hasDocument: true, hasCookie: true, hasSession: true, restStatus: 200 }),
+    ).toBe("ok");
+  });
+
+  it("does not blame the cookie on the server, where there is no document", () => {
+    expect(
+      diagnoseSession({ hasDocument: false, hasCookie: false, hasSession: false }),
+    ).toBe("no-session");
+    expect(diagnoseSession({ hasDocument: false, hasCookie: false, hasSession: true })).toBe("ok");
+  });
+
+  it("only calls it token-rejected for 401, not for other failures", () => {
+    for (const restStatus of [403, 404, 500, null]) {
+      expect(
+        diagnoseSession({ hasDocument: true, hasCookie: true, hasSession: true, restStatus }),
+      ).toBe("ok");
+    }
   });
 });
