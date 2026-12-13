@@ -53,6 +53,12 @@ import {
 import { AMENITIES, slotAmenities, type AmenityKey } from "@/lib/amenities";
 import { SLOT_TYPE_LABELS, type SlotType } from "@/lib/pricing";
 import { toast } from "sonner";
+import {
+  addRecentPlace,
+  clearRecentPlaces,
+  readRecentPlaces,
+  type RecentPlace,
+} from "@/lib/recent-places";
 import { ThemeQuickToggle } from "@/components/ThemeToggle";
 
 const SlotMap = lazy(() => import("@/components/SlotMap"));
@@ -115,6 +121,12 @@ function MapPage() {
     lng: number;
     label: string;
   } | null>(null);
+  // Recent picks live in localStorage, so they are read after mount: reading during
+  // render would diverge between SSR and the browser and warn on hydration.
+  const [recents, setRecents] = useState<RecentPlace[]>([]);
+  useEffect(() => {
+    setRecents(readRecentPlaces());
+  }, []);
   // Camera is deliberately separate from `origin`: a late GPS fix moves the anchor for
   // search but must not yank a map the driver has already panned or aimed at a destination.
   const [cameraCenter, setCameraCenter] = useState<[number, number]>(CHENNAI);
@@ -388,6 +400,9 @@ function MapPage() {
   /** Pick or clear: update the anchor, then issue exactly one search. */
   function handleDestinationChange(pick: { lat: number; lng: number; label: string }) {
     setDestination(pick);
+    // Everyone who picks a destination gets it remembered, whether by typing or by
+    // tapping a chip; the two paths are deliberately the same function.
+    setRecents(addRecentPlace(pick));
     if (win) {
       beginSearch({ ...win, lat: pick.lat, lng: pick.lng });
       return;
@@ -607,6 +622,38 @@ function MapPage() {
               className="min-h-11 px-2 text-white/60 font-semibold"
             >
               Clear
+            </button>
+          </div>
+        )}
+
+        {!destination && recents.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-white/60 font-semibold text-[10px] uppercase tracking-wider">
+              Recent
+            </span>
+            {recents.map((place) => (
+              <button
+                key={`${place.lat},${place.lng}`}
+                type="button"
+                onClick={() =>
+                  handleDestinationChange({ lat: place.lat, lng: place.lng, label: place.label })
+                }
+                aria-label={`Recent: ${place.label}`}
+                className="min-h-11 max-w-[12rem] truncate rounded-full bg-white/10 px-3 font-semibold"
+              >
+                {place.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => {
+                clearRecentPlaces();
+                setRecents([]);
+              }}
+              aria-label="Clear recent destinations"
+              className="min-h-11 px-2 font-semibold text-white/60"
+            >
+              Clear recent
             </button>
           </div>
         )}

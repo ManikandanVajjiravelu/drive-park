@@ -181,4 +181,34 @@ test.describe("map reliability", () => {
     await page.getByRole("button", { name: "My location" }).click();
     await expect(page.getByText(/Unauthorized/)).toHaveCount(0);
   });
+
+  test("recent destination chips re-search and never shadow a toolbar button", async ({ page }) => {
+    await page.route(/maps\.googleapis\.com/, (r) => r.abort());
+    // One saved place is deliberately named after a toolbar button: the chip must be
+    // addressed by its "Recent: " prefix so "List" still resolves exactly once.
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        "usop:recent-places:v1",
+        JSON.stringify([
+          { label: "List", lat: 13.0101, lng: 80.2201, pickedAt: "2026-12-02T10:00:00.000Z" },
+          {
+            label: "Phoenix Mall",
+            lat: 13.0202,
+            lng: 80.2302,
+            pickedAt: "2026-12-01T10:00:00.000Z",
+          },
+        ]),
+      );
+    });
+    await signIn(page);
+    await page.goto("/map");
+
+    const status = page.getByTestId("map-status");
+    await expect(status).toContainText("No destination selected");
+    await expect(page.getByRole("button", { name: "List", exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "Recent: Phoenix Mall" }).click();
+    await expect(status).toContainText("Destination: Phoenix Mall");
+    await expect(page.getByRole("button", { name: "Recent: Phoenix Mall" })).toHaveCount(0);
+  });
 });
