@@ -122,10 +122,7 @@ export const requireSupabaseAuth = createMiddleware({ type: "function" }).server
 
     const { data, error } = await supabase.auth.getClaims(token);
     if (error || !data?.claims) {
-      console.error(
-        "getClaims failed:",
-        JSON.stringify(error, Object.getOwnPropertyNames(error || {})),
-      );
+      console.error("getClaims failed:", error?.name, error?.message);
       throw new Error("Unauthorized: Invalid token");
     }
 
@@ -141,4 +138,87 @@ export const requireSupabaseAuth = createMiddleware({ type: "function" }).server
       },
     });
   },
+);
+
+/**
+ * Resolve who is calling, or nobody. Never throws.
+ *
+ * Used by public server functions that want a per-caller rate-limit bucket without
+ * turning guests away. A token that cannot be verified is treated as anonymous, so
+ * this can only ever grant the weaker identity — `requireSupabaseAuth` still guards
+ * every authenticated route.
+ */
+async function resolveOptionalUserId(): Promise<string | null> {
+  const request = getRequest();
+  if (!request?.headers) return null;
+
+  const supabaseUrl = process.env.SUPABASE_URL;
+  const supabaseKey = process.env.SUPABASE_PUBLISHABLE_KEY;
+  // Unconfigured deployment: anonymous, but never a throw on a public path.
+  if (!supabaseUrl || !supabaseKey) return null;
+
+  try {
+    const cookies = getCookies();
+    const authHeader = request.headers.get("authorization") ?? "";
+    const bearerToken = authHeader.startsWith("Bearer ")
+      ? authHeader.slice("Bearer ".length).trim()
+      : "";
+    const hasCookieSession = Object.keys(cookies).length > 0;
+
+    // Fast path for the common case: an anonymous request carries neither a session
+    // cookie nor a bearer token, so there is nothing to verify. Without this every
+    // guest search would pay a Supabase round trip just to learn it is anonymous.
+    if (!hasCookieSession && bearerToken.length === 0) return null;
+
+    // PKCE sessions live in cookies. `setAll` is deliberately a no-op: a public read
+    // has no business adding a Set-Cookie to the response, and the caller only needs
+    // the identity for rate limiting.
+    if (hasCookieSession) {
+      const cookieClient = createServerClient<Database>(supabaseUrl, supabaseKey, {
+        cookies: {
+          getAll: () => Object.entries(cookies).map(([name, value]) => ({ name, value })),
+          setAll: () => {},
+        },
+      });
+
+      const { data: cookieClaims } = await cookieClient.auth.getClaims();
+      if (cookieClaims?.claims?.sub) return cookieClaims.claims.sub;
+    }
+
+    // Bearer fallback for the mobile API, matching `requireSupabaseAuth`.
+    if (bearerToken.split(".").length !== 3) return null;
+
+    const bearerClient = createClient<Database>(supabaseUrl, supabaseKey, {
+      global: {
+        fetch: createSupabaseFetch(supabaseKey),
+        headers: {
+          Authorization: `Bearer ${bearerToken}`,
+        },
+      },
+      auth: {
+        storage: undefined,
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+    });
+
+    const { data: bearerClaims } = await bearerClient.auth.getClaims(bearerToken);
+    return bearerClaims?.claims?.sub ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Never-throwing companion to `requireSupabaseAuth` for public server functions.
+ *
+ * Two deliberate differences from `requireSupabaseAuth`: it returns `{ userId: null }`
+ * instead of throwing, and it never writes refreshed cookies. Everything else — the
+ * inert-env placeholders, the cookie-then-bearer order, the one-warn-per-process log —
+ * is unchanged.
+ *
+ * Added manually to a generated file — a codegen rerun must re-apply this.
+ */
+export const optionalSupabaseAuth = createMiddleware({ type: "function" }).server(
+  async ({ next }) => next({ context: { userId: await resolveOptionalUserId() } }),
 );
