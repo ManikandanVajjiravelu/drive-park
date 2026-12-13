@@ -3,6 +3,7 @@ import { useState } from "react";
 import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { safeNextPath } from "@/lib/safe-next";
 import { ValidatedField } from "@/components/ValidatedField";
 import {
   nameSchema,
@@ -50,10 +51,9 @@ export const Route = createFileRoute("/auth")({
 });
 
 function sanitizeNext(next: string | undefined): string | null {
-  if (!next) return null;
-  // Only allow same-origin relative paths.
-  if (!next.startsWith("/") || next.startsWith("//")) return null;
-  return next;
+  // One shared rule with the public map: same-origin absolute paths only, never a
+  // scheme, never `//host`, never an encoded variant of either.
+  return safeNextPath(next);
 }
 
 function AuthPage() {
