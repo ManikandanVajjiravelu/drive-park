@@ -1,6 +1,14 @@
 import type { User } from "@supabase/supabase-js";
 import { setUnauthorizedHandler, supabase } from "@/integrations/supabase/client";
 import { safeNextPath } from "./safe-next";
+import {
+  decideSignOutAction,
+  parseSignOutTimes,
+  reasonFromDiagnosis,
+  SIGN_IN_PROBLEM_KEY,
+  SIGN_OUT_TIMES_KEY,
+  type SignInFailureReason,
+} from "./sign-in-recovery";
 
 /**
  * The signed-in user, read from the local session store.
@@ -88,10 +96,14 @@ let forceSignOutInFlight = false;
  * stored session without calling the logout endpoint, which the dead token would
  * reject anyway. The redirect uses `location.replace` so no router state or query
  * cache survives the reset.
+ *
+ * The loop breaker: the first forced sign-out within a minute redirects to `/auth` for
+ * a normal sign-in. A second within the same minute redirects (once) to `/auth` where
+ * the "Sign-in problem" panel explains the reason. Anything after that does nothing.
  */
 export async function forceSignOut(
   reason: string,
-  detail?: { restStatus?: number | null },
+  detail?: { restStatus?: number | null; code?: SignInFailureReason },
 ): Promise<void> {
   if (forceSignOutInFlight) return;
   if (typeof window === "undefined") return;
@@ -115,6 +127,30 @@ export async function forceSignOut(
     hasSession,
     restStatus: detail?.restStatus ?? null,
   });
+
+  let previousTimes: number[] = [];
+  try {
+    previousTimes = parseSignOutTimes(sessionStorage.getItem(SIGN_OUT_TIMES_KEY));
+  } catch {
+    // Storage unavailable: behave as if there is no history (first sign-out).
+  }
+
+  const decision = decideSignOutAction({ previousTimes, now: Date.now() });
+
+  if (decision.action === "suppress") {
+    console.warn(`[auth] forced sign-out suppressed (loop already broken): ${reason}`);
+    return;
+  }
+
+  try {
+    sessionStorage.setItem(SIGN_OUT_TIMES_KEY, JSON.stringify(decision.nextTimes));
+  } catch {
+    // Without the record the loop breaker is weaker, but the sign-out still happens.
+  }
+
+  const code: SignInFailureReason =
+    detail?.code ?? reasonFromDiagnosis(state) ?? "token-rejected";
+
   console.warn(`[auth] forcing sign-out (${state}): ${reason}`);
 
   try {
@@ -123,11 +159,98 @@ export async function forceSignOut(
     // A failed clear must not block the redirect: the page reset is the real recovery.
     console.warn("[auth] local sign-out failed; continuing to /auth", error);
   } finally {
-    window.location.replace(`/auth?next=${encodeURIComponent(next)}`);
+    if (decision.action === "sign-out-panel") {
+      try {
+        sessionStorage.setItem(SIGN_IN_PROBLEM_KEY, code);
+      } catch {
+        // Panel falls back to showing without a reason code.
+      }
+      window.location.replace("/auth");
+    } else {
+      window.location.replace(`/auth?next=${encodeURIComponent(next)}`);
+    }
   }
 }
 
+/**
+ * "Clear this device's sign-in data": the cookies the browser will let us remove, our
+ * own stored keys, and the local session. Never logs or returns any of the values.
+ */
+export async function clearDeviceSignInData(): Promise<void> {
+  if (typeof document !== "undefined") {
+    const names = document.cookie
+      .split(";")
+      .map((part) => part.split("=")[0]?.trim() ?? "")
+      .filter((name) => name.startsWith("sb-"));
+    for (const name of names) {
+      document.cookie = `${name}=; Max-Age=0; Path=/`;
+    }
+  }
+  try {
+    for (const key of [
+      "usop.otp.attempts",
+      "usop:recent-places:v1",
+      SIGN_OUT_TIMES_KEY,
+      SIGN_IN_PROBLEM_KEY,
+    ]) {
+      localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Storage unavailable: the session clear below is what matters.
+  }
+  try {
+    await supabase.auth.signOut({ scope: "local" });
+  } catch {
+    // Nothing more we can do client-side.
+  }
+}
+
+let refreshInFlight: Promise<string | null> | null = null;
+
+/** One refresh shared by every 401 that lands while it is running. */
+async function refreshAccessTokenOnce(): Promise<string | null> {
+  if (refreshInFlight) return refreshInFlight;
+
+  const attempt = supabase.auth
+    .refreshSession()
+    .then(({ data, error }) => (!error && data.session ? data.session.access_token : null))
+    .catch(() => null);
+
+  refreshInFlight = attempt;
+  try {
+    return await attempt;
+  } finally {
+    if (refreshInFlight === attempt) refreshInFlight = null;
+  }
+}
+
+/**
+ * A PostgREST 401 on a request that carried a user token. Refresh once, retry once;
+ * only if either fails do we treat the session as dead. No token is ever logged.
+ */
+async function handleUnauthorized(context: {
+  retry: (accessToken: string) => Promise<Response>;
+}): Promise<Response | null> {
+  const token = await refreshAccessTokenOnce();
+
+  if (token) {
+    try {
+      const retried = await context.retry(token);
+      if (retried.status !== 401) return retried;
+    } catch {
+      // Network failure on the retry: fall through to the sign-out decision.
+    }
+    await forceSignOut("access token still rejected after refresh", {
+      restStatus: 401,
+      code: "token-rejected",
+    });
+    return null;
+  }
+
+  await forceSignOut("session refresh failed", { code: "refresh-failed" });
+  return null;
+}
+
 // Wired here rather than in `client.ts` so the fetch wrapper stays free of auth policy.
-setUnauthorizedHandler(() => {
-  void forceSignOut("PostgREST rejected the access token", { restStatus: 401 });
-});
+setUnauthorizedHandler(handleUnauthorized);

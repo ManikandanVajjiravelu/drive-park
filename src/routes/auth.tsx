@@ -1,10 +1,16 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { safeNextPath } from "@/lib/safe-next";
-import { sessionCookiePresent } from "@/lib/session";
+import { clearDeviceSignInData, sessionCookiePresent } from "@/lib/session";
+import {
+  parseSignInProblem,
+  SIGN_IN_PROBLEM_KEY,
+  SIGN_OUT_TIMES_KEY,
+  type SignInFailureReason,
+} from "@/lib/sign-in-recovery";
 import { ValidatedField } from "@/components/ValidatedField";
 import {
   nameSchema,
@@ -43,6 +49,7 @@ function recordOtpAttempt(identifier: string) {
 const searchSchema = z.object({
   mode: z.enum(["signin", "signup"]).optional(),
   next: z.string().optional(),
+  error: z.string().optional(),
 });
 
 export const Route = createFileRoute("/auth")({
@@ -55,6 +62,17 @@ function sanitizeNext(next: string | undefined): string | null {
   // One shared rule with the public map: same-origin absolute paths only, never a
   // scheme, never `//host`, never an encoded variant of either.
   return safeNextPath(next);
+}
+
+/** A one-line hint for the two Supabase messages users actually hit. */
+function loginHint(message: string): string | null {
+  if (/email not confirmed/i.test(message)) {
+    return "Check your inbox for the confirmation link, then sign in again.";
+  }
+  if (/invalid login credentials/i.test(message)) {
+    return 'Check your email and password, or use "Email code" to sign in.';
+  }
+  return null;
 }
 
 /** True when the client can read the session it just stored. */
@@ -78,6 +96,33 @@ function AuthPage() {
   const [otpSent, setOtpSent] = useState(false);
   const [otp, setOtp] = useState("");
   const [tos, setTos] = useState(false);
+  const [formError, setFormError] = useState<{ message: string; hint: string | null } | null>(
+    null,
+  );
+  const [problem, setProblem] = useState<SignInFailureReason | null>(null);
+
+  useEffect(() => {
+    try {
+      setProblem(parseSignInProblem(sessionStorage.getItem(SIGN_IN_PROBLEM_KEY)));
+    } catch {
+      setProblem(null);
+    }
+  }, []);
+
+  function clearLoopState() {
+    try {
+      sessionStorage.removeItem(SIGN_OUT_TIMES_KEY);
+      sessionStorage.removeItem(SIGN_IN_PROBLEM_KEY);
+    } catch {
+      /* storage may be blocked */
+    }
+    setProblem(null);
+  }
+
+  async function clearThisDevice() {
+    await clearDeviceSignInData();
+    window.location.replace("/auth");
+  }
 
   const nextPath = sanitizeNext(search.next);
   const otpMode = mode === "signin" && method === "otp";
@@ -119,6 +164,7 @@ function AuthPage() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    setFormError(null);
     setLoading(true);
     try {
       if (otpMode) {
@@ -174,7 +220,10 @@ function AuthPage() {
         await goNextWhenStored();
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Auth failed");
+      const message = err instanceof Error ? err.message : "Auth failed";
+      // Supabase's own text is kept; the hint is a second line, not a replacement.
+      toast.error(message);
+      setFormError({ message, hint: loginHint(message) });
     } finally {
       setLoading(false);
     }
@@ -223,6 +272,57 @@ function AuthPage() {
           {mode === "signup" ? "Create your Usop account" : "Welcome back"}
         </h1>
       </div>
+
+      {search.error === "oauth" || search.error === "callback" ? (
+        <div
+          role="alert"
+          className="mx-6 mt-4 rounded-xl border border-destructive/50 bg-destructive/10 p-3 text-xs"
+        >
+          {search.error === "oauth"
+            ? "Sign-in was cancelled or the provider did not finish. Try again."
+            : "We could not finish signing you in. Try again."}
+        </div>
+      ) : null}
+
+      {problem ? (
+        <div
+          role="alert"
+          className="mx-6 mt-4 rounded-xl border border-destructive/50 bg-destructive/10 p-3 text-xs"
+        >
+          <div className="font-bold">Sign-in problem</div>
+          <p className="mt-1">
+            Reason: <code>{problem}</code>
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={clearLoopState}
+              className="min-h-11 rounded-full border border-border px-4 font-semibold"
+            >
+              Try again
+            </button>
+            <button
+              type="button"
+              onClick={clearThisDevice}
+              className="min-h-11 rounded-full bg-primary px-4 font-bold text-primary-foreground"
+            >
+              Clear this device&apos;s sign-in data
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {formError ? (
+        <div
+          role="alert"
+          className="mx-6 mt-4 rounded-xl border border-destructive/50 bg-destructive/10 p-3 text-xs"
+        >
+          <div>{formError.message}</div>
+          {formError.hint ? (
+            <div className="mt-1 text-muted-foreground">{formError.hint}</div>
+          ) : null}
+        </div>
+      ) : null}
 
       <form onSubmit={submit} className="px-6 py-6 space-y-4">
         {mode === "signin" && (
