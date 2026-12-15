@@ -6,13 +6,30 @@ function isNewSupabaseApiKey(value: string): boolean {
   return value.startsWith("sb_publishable_") || value.startsWith("sb_secret_");
 }
 
-let unauthorizedHandler: (() => void) | null = null;
+/**
+ * What a 401 on a REST call with a user token hands the session layer: a way to retry
+ * the same request once with a freshly refreshed access token. Returning null means the
+ * handler has taken over (it either retried successfully elsewhere or started sign-out).
+ */
+export type UnauthorizedHandler = (context: {
+  retry: (accessToken: string) => Promise<Response>;
+}) => Promise<Response | null>;
+
+let unauthorizedHandler: UnauthorizedHandler | null = null;
 
 /**
  * Registered by `session.ts` so this module never imports it back (no cycle).
  */
-export function setUnauthorizedHandler(handler: (() => void) | null): void {
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
   unauthorizedHandler = handler;
+}
+
+/** True when the request carries the user's access token, not the anon key or nothing. */
+function carriedUserToken(headers: Headers, supabaseKey: string): boolean {
+  const authorization = headers.get("authorization");
+  if (!authorization) return false;
+  if (authorization === `Bearer ${supabaseKey}`) return false;
+  return authorization.startsWith("Bearer ") && authorization.length > "Bearer ".length;
 }
 
 function requestUrl(input: RequestInfo | URL): string {
@@ -28,14 +45,6 @@ function requestUrl(input: RequestInfo | URL): string {
  */
 function isRestRequest(input: RequestInfo | URL): boolean {
   return requestUrl(input).includes("/rest/v1/");
-}
-
-function notifyUnauthorized(): void {
-  try {
-    unauthorizedHandler?.();
-  } catch {
-    // A diagnostic hook must never break the response it was observing.
-  }
 }
 
 function createSupabaseFetch(supabaseKey: string): typeof fetch {
@@ -57,11 +66,30 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
     }
 
     headers.set("apikey", supabaseKey);
-    return fetch(input, { ...init, headers }).then((response) => {
-      // A PostgREST 401 means the access token was rejected even though the session
-      // cookie is still there: the app would otherwise sit in limbo with a dead token.
-      if (response.status === 401 && isRestRequest(input)) notifyUnauthorized();
-      return response;
+    const hasUserToken = carriedUserToken(headers, supabaseKey);
+    // Keep a clone for the single retry: a Request body can only be read once.
+    const retryInput =
+      typeof Request !== "undefined" && input instanceof Request ? input.clone() : input;
+
+    return fetch(input, { ...init, headers }).then(async (response) => {
+      // Only PostgREST, only 401, and only when a user token was actually on the request.
+      // A wrong password or a failed refresh on /auth/v1/* is not a reason to sign out.
+      if (response.status !== 401 || !isRestRequest(input) || !hasUserToken) return response;
+      if (!unauthorizedHandler) return response;
+
+      try {
+        const handled = await unauthorizedHandler({
+          retry: (accessToken) => {
+            const retryHeaders = new Headers(headers);
+            retryHeaders.set("authorization", `Bearer ${accessToken}`);
+            return fetch(retryInput, { ...init, headers: retryHeaders });
+          },
+        });
+        return handled ?? response;
+      } catch {
+        // The handler is not allowed to turn a response into an exception.
+        return response;
+      }
     });
   };
 }
