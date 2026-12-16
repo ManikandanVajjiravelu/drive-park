@@ -1,24 +1,28 @@
 import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
-import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import {
+  optionalSupabaseAuth,
+  requireSupabaseAuth,
+} from "@/integrations/supabase/auth-middleware";
+import { callerRateLimitKey } from "./rate-limit-key";
 import type { Reservation } from "@/lib/queries";
-import { SCAN_PASS_MAX_TOKEN_LENGTH, scanPassExpiry } from "./scan-pass";
+import {
+  SCAN_PASS_MAX_TOKEN_LENGTH,
+  buildScanPassView,
+  classifyScanPassWindow,
+  scanPassExpiry,
+  type ScanPassViewBase,
+} from "./scan-pass";
 
 type ReservationStatus = Reservation["status"];
 
 /** What a guard sees. No address, no exact coordinates, no phone, no email. */
-export type ScanPassView = {
-  slotName: string;
-  area: string;
-  plate: string | null;
-  driverFirstName: string | null;
-  startsAt: string;
-  endsAt: string;
-  status: ReservationStatus;
-};
+export type ScanPassView = ScanPassViewBase<ReservationStatus>;
 
 export type ScanPassResult =
   | { kind: "valid"; pass: ScanPassView }
+  | { kind: "not_yet" }
   | { kind: "expired" }
   | { kind: "invalid" }
   | { kind: "cancelled" };
@@ -66,10 +70,31 @@ export const getScanPass = createServerFn({ method: "GET" })
 /**
  * Guard lookup. No login: the pass *is* the credential. Invalid and forged tokens collapse
  * into one answer, and only a correctly signed token can be reported as expired.
+ *
+ * Rate-limited per caller (user id when signed in, otherwise IP) on the existing
+ * search_window bucket. The booking's functional window is start - 15 min through
+ * end + 60 min; the signed token itself still lives for its 2 h grace, so the window
+ * decision is what rejects an early or late scan.
  */
 export const scanPassLookup = createServerFn({ method: "POST" })
+  .middleware([optionalSupabaseAuth])
   .inputValidator((data: unknown) => tokenInput.parse(data))
-  .handler(async ({ data }): Promise<ScanPassResult> => {
+  .handler(async ({ data, context }): Promise<ScanPassResult> => {
+    const { rateLimit, PaymentError } = await import("./payments.server");
+    const request = getRequest();
+    const key = callerRateLimitKey({
+      userId: context.userId,
+      cfConnectingIp: request.headers.get("cf-connecting-ip"),
+      xForwardedFor: request.headers.get("x-forwarded-for"),
+    });
+
+    try {
+      await rateLimit(key, "search_window");
+    } catch (e) {
+      if (e instanceof PaymentError) throw new Error(e.message);
+      throw new Error("Pass checks are unavailable right now");
+    }
+
     const { verifyScanPass } = await import("./scan-pass.server");
     let verdict;
     try {
@@ -89,7 +114,17 @@ export const scanPassLookup = createServerFn({ method: "POST" })
       .maybeSingle();
     if (error) throw new Error("Pass checks are unavailable right now");
     if (!reservation) return { kind: "invalid" };
-    if (reservation.status === "cancelled") return { kind: "cancelled" };
+
+    const windowState = classifyScanPassWindow({
+      status: reservation.status,
+      startsAt: reservation.start_time,
+      endsAt: reservation.end_time,
+      now: Date.now(),
+    });
+    if (windowState === "cancelled") return { kind: "cancelled" };
+    if (windowState === "not_yet") return { kind: "not_yet" };
+    if (windowState === "expired") return { kind: "expired" };
+    if (windowState !== "valid") return { kind: "invalid" };
 
     const [{ data: slot }, { data: driver }] = await Promise.all([
       supabaseAdmin
@@ -106,14 +141,6 @@ export const scanPassLookup = createServerFn({ method: "POST" })
 
     return {
       kind: "valid",
-      pass: {
-        slotName: slot?.name ?? "Parking space",
-        area: slot?.approx_area ?? "",
-        plate: reservation.vehicle_plate,
-        driverFirstName: driver?.name?.trim().split(/\s+/)[0] || null,
-        startsAt: reservation.start_time,
-        endsAt: reservation.end_time,
-        status: reservation.status,
-      },
+      pass: buildScanPassView({ reservation, slot, driver }),
     };
   });

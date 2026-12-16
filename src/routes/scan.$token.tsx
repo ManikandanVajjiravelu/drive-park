@@ -128,7 +128,18 @@ function Verdict({ result }: { result: ScanPassResult }) {
         tone="muted"
         icon={<Clock3 className="h-6 w-6" aria-hidden />}
         title="Pass expired"
-        body="The booking ended more than two hours ago. Ask the driver to show a current booking."
+        body="The booking ended more than an hour ago. Ask the driver to show a current booking."
+      />
+    );
+  }
+
+  if (result.kind === "not_yet") {
+    return (
+      <StatusCard
+        tone="muted"
+        icon={<Clock3 className="h-6 w-6" aria-hidden />}
+        title="Pass not valid yet"
+        body="This pass can be checked from 15 minutes before the booking starts. Do not let the vehicle in yet."
       />
     );
   }
@@ -170,7 +181,7 @@ function Verdict({ result }: { result: ScanPassResult }) {
             : disputed
               ? "The driver has an open issue on this booking; the pass itself is genuine."
               : finished
-                ? "The session is over; this pass stays valid for two hours after the end time."
+                ? "The session is over; this pass stays valid for one hour after the end time."
                 : `Booked until ${clock(pass.endsAt)}.`}
         </p>
       </section>

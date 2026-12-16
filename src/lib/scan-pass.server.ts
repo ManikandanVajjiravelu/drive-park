@@ -2,9 +2,8 @@
  * Entry-pass signing and verification. Server only: node:crypto and the signing secret must
  * never reach the browser bundle.
  *
- * The HMAC is keyed with SCAN_TOKEN_SECRET when configured, otherwise with the service-role
- * key — the scanner already requires that key for its admin read, so no new configuration is
- * needed for the feature to work. Neither value ever leaves this module.
+ * SCAN_TOKEN_SECRET is required — there is no fallback to the service-role key, so a
+ * missing secret fails closed instead of silently signing with a broader credential.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import {
@@ -16,8 +15,7 @@ import {
 } from "./scan-pass";
 
 export function signingKey(): Buffer {
-  const secret =
-    process.env.SCAN_TOKEN_SECRET?.trim() || process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const secret = process.env.SCAN_TOKEN_SECRET?.trim();
   if (!secret) throw new Error("Scan pass signing secret is not configured");
   return Buffer.from(secret, "utf8");
 }
