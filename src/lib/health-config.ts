@@ -16,6 +16,7 @@ export const REQUIRED_SERVER_ENV = [
   "RAZORPAY_WEBHOOK_SECRET",
   "RESEND_API_KEY",
   "SCAN_TOKEN_SECRET",
+  "HEALTH_TOKEN",
 ] as const;
 
 export type RequiredServerEnv = (typeof REQUIRED_SERVER_ENV)[number];
@@ -29,4 +30,26 @@ export function envPresence(
     presence[key] = typeof value === "string" && value.trim().length > 0;
   }
   return presence;
+}
+
+/**
+ * Compare a caller-supplied token with the configured one without exiting early on a
+ * mismatched character. Both sides are trimmed; an empty side is always false; a length
+ * mismatch is the only early exit. JavaScript cannot promise true constant time, but
+ * the content loop always walks the whole string.
+ */
+export function tokenMatches(
+  provided: string | null | undefined,
+  expected: string | null | undefined,
+): boolean {
+  if (typeof provided !== "string" || typeof expected !== "string") return false;
+  const a = provided.trim();
+  const b = expected.trim();
+  if (a.length === 0 || b.length === 0) return false;
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < b.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }
