@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   SCAN_PASS_GRACE_MS,
   SCAN_PASS_MAX_TOKEN_LENGTH,
+  SCAN_VALID_AFTER_MS,
+  SCAN_VALID_BEFORE_MS,
+  buildScanPassView,
+  classifyScanPassWindow,
   isReservationId,
+  maskPlate,
   scanPassExpiry,
   scanPassPath,
   scanPassSignedPayload,
@@ -167,6 +172,139 @@ describe("signing key resolution", () => {
     } finally {
       if (previousSecret !== undefined) process.env.SCAN_TOKEN_SECRET = previousSecret;
       if (previousService !== undefined) process.env.SUPABASE_SERVICE_ROLE_KEY = previousService;
+    }
+  });
+});
+
+describe("maskPlate", () => {
+  it("keeps the first two and last two characters and masks the middle", () => {
+    expect(maskPlate("KA01AB1234")).toBe("KA••••••34");
+    expect(maskPlate("AB1234")).toBe("AB••34");
+  });
+
+  it("fully masks short plates so the whole plate is never revealed", () => {
+    expect(maskPlate("1234")).toBe("••••");
+    expect(maskPlate("AB")).toBe("••");
+    expect(maskPlate("A")).toBe("•");
+  });
+
+  it("returns null for missing or blank input", () => {
+    expect(maskPlate(null)).toBeNull();
+    expect(maskPlate(undefined)).toBeNull();
+    expect(maskPlate("")).toBeNull();
+    expect(maskPlate("   ")).toBeNull();
+  });
+
+  it("never returns the original plate and is stable", () => {
+    for (const plate of ["KA01AB1234", "AB1234", "1234", "AB", "A"]) {
+      expect(maskPlate(plate)).not.toBe(plate);
+    }
+    expect(maskPlate("KA01AB1234")).toBe(maskPlate("KA01AB1234"));
+  });
+});
+
+describe("classifyScanPassWindow", () => {
+  const START = Date.parse("2026-01-01T10:00:00.000Z");
+  const END = START + 60 * 60 * 1000;
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const at = (now: number, status = "active") =>
+    classifyScanPassWindow({ status, startsAt: iso(START), endsAt: iso(END), now });
+
+  it("uses a 15 minute lead-in and a 60 minute grace", () => {
+    expect(SCAN_VALID_BEFORE_MS).toBe(15 * 60 * 1000);
+    expect(SCAN_VALID_AFTER_MS).toBe(60 * 60 * 1000);
+  });
+
+  it("is not_yet before start - 15m", () => {
+    expect(at(START - SCAN_VALID_BEFORE_MS - 1)).toBe("not_yet");
+  });
+
+  it("is valid at start - 15m and through the booking", () => {
+    expect(at(START - SCAN_VALID_BEFORE_MS)).toBe("valid");
+    expect(at(START - SCAN_VALID_BEFORE_MS + 1)).toBe("valid");
+    expect(at(START)).toBe("valid");
+    expect(at(START + 30 * 60 * 1000)).toBe("valid");
+  });
+
+  it("is valid at end + 60m and expired one millisecond later", () => {
+    expect(at(END + SCAN_VALID_AFTER_MS)).toBe("valid");
+    expect(at(END + SCAN_VALID_AFTER_MS + 1)).toBe("expired");
+  });
+
+  it("reports cancelled first, whatever the time", () => {
+    expect(at(START, "cancelled")).toBe("cancelled");
+    expect(at(END + SCAN_VALID_AFTER_MS + 1, "cancelled")).toBe("cancelled");
+  });
+
+  it("treats completed, upcoming and disputed as ordinary statuses", () => {
+    expect(at(START, "completed")).toBe("valid");
+    expect(at(START, "upcoming")).toBe("valid");
+    expect(at(START, "disputed")).toBe("valid");
+  });
+
+  it("is invalid for missing or unparseable times and an inverted window", () => {
+    expect(
+      classifyScanPassWindow({
+        status: "active",
+        startsAt: null,
+        endsAt: iso(END),
+        now: START,
+      }),
+    ).toBe("invalid");
+    expect(
+      classifyScanPassWindow({
+        status: "active",
+        startsAt: iso(START),
+        endsAt: "not-a-date",
+        now: START,
+      }),
+    ).toBe("invalid");
+    expect(
+      classifyScanPassWindow({
+        status: "active",
+        startsAt: iso(END),
+        endsAt: iso(START),
+        now: START,
+      }),
+    ).toBe("invalid");
+  });
+});
+
+describe("buildScanPassView", () => {
+  it("masks the plate and serializes no raw plate or token", () => {
+    const view = buildScanPassView({
+      reservation: {
+        status: "active",
+        start_time: "2026-01-01T10:00:00.000Z",
+        end_time: "2026-01-01T11:00:00.000Z",
+        vehicle_plate: "KA01AB1234",
+      },
+      slot: { name: "Phoenix Mall", approx_area: "Velachery" },
+      driver: { name: "Ravi Kumar" },
+    });
+    expect(view.plate).toBe("KA••••••34");
+    expect(view.driverFirstName).toBe("Ravi");
+    expect(view.slotName).toBe("Phoenix Mall");
+    const json = JSON.stringify(view);
+    expect(json).not.toContain("KA01AB1234");
+    expect(json).not.toContain("token");
+  });
+});
+
+describe("signing key has no service-role fallback", () => {
+  it("fails closed when only SUPABASE_SERVICE_ROLE_KEY is set", () => {
+    const previousSecret = process.env.SCAN_TOKEN_SECRET;
+    const previousService = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    delete process.env.SCAN_TOKEN_SECRET;
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-secret-should-not-be-used";
+    try {
+      expect(() => signScanPass(ID, Date.now() + 60_000)).toThrow(/not configured/);
+      const structurallyValid = `v1.${Buffer.from(ID, "utf8").toString("base64url")}.${Date.now() + 60_000}.AAAA`;
+      expect(() => verifyScanPass(structurallyValid)).toThrow(/not configured/);
+    } finally {
+      if (previousSecret !== undefined) process.env.SCAN_TOKEN_SECRET = previousSecret;
+      if (previousService !== undefined) process.env.SUPABASE_SERVICE_ROLE_KEY = previousService;
+      else delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     }
   });
 });
