@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import { safeNextPath } from "@/lib/safe-next";
+import { canonicalAuthOrigin, safeNextPath } from "@/lib/safe-next";
 import { clearDeviceSignInData, sessionCookiePresent } from "@/lib/session";
 import {
   parseSignInProblem,
@@ -235,16 +235,27 @@ function AuthPage() {
       // PKCE: Supabase returns a one-time code to the server callback, which exchanges it
       // for cookies the middleware can read. Never redirect to the page that started auth.
       // `next` is carried through and validated again inside the callback.
+      // The origin is canonicalised so a www visitor sends the allowlisted apex URI.
+      const origin = canonicalAuthOrigin(window.location.origin);
       const redirectTo = nextPath
-        ? `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath)}`
-        : `${window.location.origin}/auth/callback`;
+        ? `${origin}/auth/callback?next=${encodeURIComponent(nextPath)}`
+        : `${origin}/auth/callback`;
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: { redirectTo, queryParams: { prompt: "select_account" } },
       });
       if (error) throw error;
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Google sign-in failed");
+      console.warn("[auth] oauth-start-failed");
+      const message = err instanceof Error ? err.message : "Google sign-in failed";
+      toast.error(message);
+      setFormError({ message, hint: null });
+      // If the browser never left, the URL should still say why on reload.
+      navigate({
+        to: "/auth",
+        search: { next: nextPath ?? undefined, error: "oauth" },
+        replace: true,
+      });
     } finally {
       setLoading(false);
     }
@@ -273,14 +284,16 @@ function AuthPage() {
         </h1>
       </div>
 
-      {search.error === "oauth" || search.error === "callback" ? (
+      {search.error === "oauth" || search.error === "callback" || search.error === "session" ? (
         <div
           role="alert"
           className="mx-6 mt-4 rounded-xl border border-destructive/50 bg-destructive/10 p-3 text-xs"
         >
           {search.error === "oauth"
             ? "Sign-in was cancelled or the provider did not finish. Try again."
-            : "We could not finish signing you in. Try again."}
+            : search.error === "callback"
+              ? "We could not finish signing you in. Try again."
+              : "Your session was not found. Sign in again to continue."}
         </div>
       ) : null}
 

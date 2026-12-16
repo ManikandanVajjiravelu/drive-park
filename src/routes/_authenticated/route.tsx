@@ -32,7 +32,10 @@ export const Route = createFileRoute("/_authenticated")({
       }
       throw redirect({
         to: "/auth",
-        search: { next: signInNext(location.pathname, location.searchStr ?? "") },
+        search: {
+          next: signInNext(location.pathname, location.searchStr ?? ""),
+          error: "session",
+        },
       });
     }
 
