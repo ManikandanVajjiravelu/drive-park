@@ -3,8 +3,16 @@ import {
   PRIVATE_SLOT_FIELDS,
   PUBLIC_SLOT_COLUMNS,
   PUBLIC_SLOT_FIELDS,
+  PUBLIC_SLOTS_DEFAULT_LIMIT,
+  PUBLIC_SLOTS_MAX_LIMIT,
+  PUBLIC_SLOTS_RADIUS_KM,
+  boundingBoxFor,
+  clampPublicSlotsLimit,
   isPublicSlotVisible,
+  publicSlotsCacheKey,
+  rankPublicSlots,
   toPublicSlot,
+  type PublicSlot,
   type PublicSlotRow,
 } from "../src/lib/public-slots";
 
@@ -110,5 +118,89 @@ describe("public slot allow-list", () => {
     const mapped = toPublicSlot(leakyRow)!;
     expect(mapped.public_lat).toBe(13.0101);
     expect(mapped.public_lng).toBe(80.2202);
+  });
+});
+
+const publicSlot = (id: string, lat: number, lng: number): PublicSlot => ({
+  id,
+  name: id,
+  approx_area: "Area",
+  public_lat: lat,
+  public_lng: lng,
+  hourly_rate: 40,
+  daily_rate: 300,
+  monthly_rate: 4000,
+  rating: 4,
+  covered: false,
+  cctv: false,
+  disabled_access: false,
+  slot_type: "standard_car",
+});
+
+describe("public slot listing helpers", () => {
+  it("clamps the limit to the default and the maximum", () => {
+    expect(clampPublicSlotsLimit(undefined)).toBe(PUBLIC_SLOTS_DEFAULT_LIMIT);
+    expect(clampPublicSlotsLimit(Number.NaN)).toBe(PUBLIC_SLOTS_DEFAULT_LIMIT);
+    expect(clampPublicSlotsLimit("50")).toBe(PUBLIC_SLOTS_DEFAULT_LIMIT);
+    expect(clampPublicSlotsLimit(0)).toBe(1);
+    expect(clampPublicSlotsLimit(-5)).toBe(1);
+    expect(clampPublicSlotsLimit(12.9)).toBe(12);
+    expect(clampPublicSlotsLimit(1000)).toBe(PUBLIC_SLOTS_MAX_LIMIT);
+  });
+
+  it("builds cache keys from rounded coordinates and the limit", () => {
+    expect(publicSlotsCacheKey({ lat: 13.0101, lng: 80.2202, limit: 100 })).toBe(
+      publicSlotsCacheKey({ lat: 13.0104, lng: 80.2201, limit: 100 }),
+    );
+    expect(publicSlotsCacheKey({ lat: 13.0101, lng: 80.2202, limit: 100 })).not.toBe(
+      publicSlotsCacheKey({ lat: 13.0201, lng: 80.2202, limit: 100 }),
+    );
+    expect(publicSlotsCacheKey({ lat: 13.01, lng: 80.22, limit: 10 })).not.toBe(
+      publicSlotsCacheKey({ lat: 13.01, lng: 80.22, limit: 20 }),
+    );
+    expect(publicSlotsCacheKey({ limit: 50 })).toBe("all:50");
+    expect(publicSlotsCacheKey({ lat: null, lng: null, limit: 50 })).toBe("all:50");
+  });
+
+  it("builds a symmetric bounding box that widens longitude with latitude", () => {
+    const box = boundingBoxFor(13, 80, PUBLIC_SLOTS_RADIUS_KM);
+    expect(box.minLat).toBeLessThan(13);
+    expect(box.maxLat).toBeGreaterThan(13);
+    expect(box.maxLat - 13).toBeCloseTo(box.minLat * -1 + 13, 12);
+    expect(box.maxLng - 80).toBeCloseTo(Math.abs(box.minLng - 80), 12);
+    // Longitude delta is larger than latitude delta away from the equator.
+    expect(box.maxLng - 80).toBeGreaterThan(box.maxLat - 13);
+    // Near the pole cos(lat) is clamped, so the box stays finite.
+    const polar = boundingBoxFor(90, 0, PUBLIC_SLOTS_RADIUS_KM);
+    expect(Number.isFinite(polar.minLng)).toBe(true);
+    expect(Number.isFinite(polar.maxLng)).toBe(true);
+    expect(polar.maxLng - polar.minLng).toBeCloseTo(2 * (PUBLIC_SLOTS_RADIUS_KM / (111 * 0.1)), 9);
+  });
+
+  it("ranks by distance, honors the radius and caps the result", () => {
+    const near = publicSlot("near", 13.001, 80);
+    const mid = publicSlot("mid", 13.01, 80);
+    const far = publicSlot("far", 13.5, 80);
+
+    expect(
+      rankPublicSlots([far, mid, near], { lat: 13, lng: 80, limit: 10 }).map((s) => s.id),
+    ).toEqual(["near", "mid"]);
+    expect(
+      rankPublicSlots([far, mid, near], { lat: 13, lng: 80, limit: 1 }).map((s) => s.id),
+    ).toEqual(["near"]);
+    expect(
+      rankPublicSlots([far, mid, near], { lat: 13, lng: 80, limit: 10, radiusKm: 0.5 }).map(
+        (s) => s.id,
+      ),
+    ).toEqual(["near"]);
+  });
+
+  it("breaks equal distances by id and leaves the input untouched", () => {
+    const a = publicSlot("b", 13.01, 80);
+    const b = publicSlot("a", 13.01, 80);
+    const input = [a, b];
+    const ranked = rankPublicSlots(input, { lat: 13, lng: 80, limit: 10 });
+    expect(ranked.map((s) => s.id)).toEqual(["a", "b"]);
+    expect(input.map((s) => s.id)).toEqual(["b", "a"]);
   });
 });

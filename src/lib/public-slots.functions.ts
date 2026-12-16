@@ -15,13 +15,22 @@ const DEFAULT_LIMIT = 100;
 
 export const listPublicSlotsFn = createServerFn({ method: "POST" })
   .middleware([optionalSupabaseAuth])
-  .inputValidator((input: unknown): { limit: number } => {
-    const raw = (input as { limit?: unknown } | null | undefined)?.limit;
+  .inputValidator((input: unknown): { limit: number; lat?: number; lng?: number } => {
+    const obj = (input ?? null) as { limit?: unknown; lat?: unknown; lng?: unknown } | null;
+    const raw = obj?.limit;
     const limit =
       typeof raw === "number" && Number.isFinite(raw)
         ? Math.min(Math.max(Math.trunc(raw), 1), DEFAULT_LIMIT)
         : DEFAULT_LIMIT;
-    return { limit };
+
+    const rawLat = obj?.lat;
+    const rawLng = obj?.lng;
+    const validLat =
+      typeof rawLat === "number" && Number.isFinite(rawLat) && rawLat >= -90 && rawLat <= 90;
+    const validLng =
+      typeof rawLng === "number" && Number.isFinite(rawLng) && rawLng >= -180 && rawLng <= 180;
+
+    return validLat && validLng ? { limit, lat: rawLat, lng: rawLng } : { limit };
   })
   .handler(async ({ data, context }): Promise<PublicSlot[]> => {
     const { rateLimit, PaymentError } = await import("./payments.server");
@@ -43,6 +52,9 @@ export const listPublicSlotsFn = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { listPublicSlots } = await import("./public-slots.server");
 
-    const slots = await listPublicSlots(supabaseAdmin);
-    return slots.slice(0, data.limit);
+    return listPublicSlots(supabaseAdmin, {
+      lat: data.lat,
+      lng: data.lng,
+      limit: data.limit,
+    });
   });

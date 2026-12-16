@@ -7,6 +7,7 @@
  * the object field by field so an extra column in the database can never ride along.
  */
 import type { Database } from "@/integrations/supabase/types";
+import { haversineKm } from "./map-helpers";
 
 export type SlotType = Database["public"]["Enums"]["slot_type"];
 
@@ -106,4 +107,66 @@ export function toPublicSlot(row: PublicSlotRow): PublicSlot | null {
     disabled_access: row.disabled_access === true,
     slot_type: slotType as SlotType,
   };
+}
+
+/* ------------------------------------------------------------- listing policy */
+
+export const PUBLIC_SLOTS_DEFAULT_LIMIT = 100;
+export const PUBLIC_SLOTS_MAX_LIMIT = 100;
+/** Same city-scale radius the wide window search uses (search.server.ts). */
+export const PUBLIC_SLOTS_RADIUS_KM = 30;
+export const PUBLIC_SLOTS_CACHE_TTL_MS = 60_000;
+export const PUBLIC_SLOTS_CACHE_ROUND = 2;
+export const PUBLIC_SLOTS_CACHE_MAX_ENTRIES = 50;
+/** Hard ceiling on rows read for one lat/lng bounding box. */
+export const PUBLIC_SLOTS_MAX_ROWS = 500;
+
+export function clampPublicSlotsLimit(limit: unknown): number {
+  if (typeof limit !== "number" || !Number.isFinite(limit)) return PUBLIC_SLOTS_DEFAULT_LIMIT;
+  return Math.min(Math.max(Math.trunc(limit), 1), PUBLIC_SLOTS_MAX_LIMIT);
+}
+
+export function publicSlotsCacheKey(input: {
+  lat?: number | null;
+  lng?: number | null;
+  limit?: unknown;
+}): string {
+  const limit = clampPublicSlotsLimit(input.limit);
+  const hasLocation =
+    typeof input.lat === "number" &&
+    Number.isFinite(input.lat) &&
+    typeof input.lng === "number" &&
+    Number.isFinite(input.lng);
+  if (!hasLocation) return `all:${limit}`;
+  return `near:${input.lat!.toFixed(PUBLIC_SLOTS_CACHE_ROUND)}:${input.lng!.toFixed(PUBLIC_SLOTS_CACHE_ROUND)}:${limit}`;
+}
+
+export type BoundingBox = { minLat: number; maxLat: number; minLng: number; maxLng: number };
+
+/** Degrees-only box for a radius around a point; longitude widens with latitude. */
+export function boundingBoxFor(lat: number, lng: number, km: number): BoundingBox {
+  const dLat = km / 111;
+  const dLng = km / (111 * Math.max(0.1, Math.cos((lat * Math.PI) / 180)));
+  return { minLat: lat - dLat, maxLat: lat + dLat, minLng: lng - dLng, maxLng: lng + dLng };
+}
+
+/**
+ * Public slots within the radius of a point, nearest first, capped to the limit. Equal
+ * distances fall back to the id so the order is deterministic. The input is not mutated.
+ */
+export function rankPublicSlots(
+  slots: readonly PublicSlot[],
+  input: { lat: number; lng: number; limit?: unknown; radiusKm?: number },
+): PublicSlot[] {
+  const origin = { lat: input.lat, lng: input.lng };
+  const radiusKm = input.radiusKm ?? PUBLIC_SLOTS_RADIUS_KM;
+  return slots
+    .map((slot) => ({
+      slot,
+      distance: haversineKm(origin, { lat: slot.public_lat, lng: slot.public_lng }),
+    }))
+    .filter((entry) => entry.distance <= radiusKm)
+    .sort((a, b) => a.distance - b.distance || a.slot.id.localeCompare(b.slot.id))
+    .slice(0, clampPublicSlotsLimit(input.limit))
+    .map((entry) => entry.slot);
 }
