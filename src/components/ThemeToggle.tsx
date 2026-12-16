@@ -1,6 +1,7 @@
 import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
+import { THEME_COLOR_DARK, THEME_COLOR_LIGHT } from "@/lib/seo-meta";
 
 const OPTIONS = [
   { value: "light", label: "Light", icon: Sun },
@@ -47,14 +48,20 @@ export function ThemeToggle() {
 export function ThemeMetaColor() {
   const { resolvedTheme } = useTheme();
   useEffect(() => {
-    const color = resolvedTheme === "dark" ? "#1B1730" : "#443A78";
-    let meta = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null;
-    if (!meta) {
-      meta = document.createElement("meta");
+    const color = resolvedTheme === "dark" ? THEME_COLOR_DARK : THEME_COLOR_LIGHT;
+    const metas = Array.from(
+      document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'),
+    );
+    if (metas.length === 0) {
+      const meta = document.createElement("meta");
       meta.name = "theme-color";
+      meta.content = color;
       document.head.appendChild(meta);
+      return;
     }
-    meta.content = color;
+    // Both media-scoped tags get the resolved colour, so an explicit theme toggle wins
+    // over prefers-color-scheme.
+    for (const meta of metas) meta.content = color;
   }, [resolvedTheme]);
   return null;
 }
