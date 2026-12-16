@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { MapPin, Zap, IndianRupee, ShieldCheck } from "lucide-react";
 import heroImg from "@/assets/parking-hero.jpg";
@@ -13,22 +13,14 @@ export const Route = createFileRoute("/")({
 
 function Landing() {
   const navigate = useNavigate();
-  const [checking, setChecking] = useState(true);
 
+  // Runs after the landing has painted, so signed-in visitors are redirected without
+  // the page blocking on the session check (and SSR renders the real landing content).
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       if (data.session) navigate({ to: "/home" });
-      else setChecking(false);
     });
   }, [navigate]);
-
-  if (checking) {
-    return (
-      <div className="mobile-shell flex items-center justify-center">
-        <div className="text-sm text-muted-foreground">Loading…</div>
-      </div>
-    );
-  }
 
   return (
     <div className="mobile-shell">

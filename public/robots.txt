@@ -14,4 +14,4 @@ Disallow: /earnings
 Disallow: /messages/
 Disallow: /reset-password
 
-Sitemap: https://www.usop.in/sitemap.xml
+Sitemap: https://usop.in/sitemap.xml
