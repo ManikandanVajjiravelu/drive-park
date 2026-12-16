@@ -35,3 +35,23 @@ export function safeNextPath(raw: string | null | undefined): string | null {
 
   return raw;
 }
+
+/**
+ * The origin to hand Supabase as the OAuth redirect base. Production lives at
+ * https://usop.in; a visitor who arrived on www would otherwise send a redirect_uri
+ * Supabase does not allowlist, and the host-only PKCE cookies would not match the
+ * callback host.
+ */
+export function canonicalAuthOrigin(origin: string): string {
+  if (origin === "https://www.usop.in" || origin === "http://www.usop.in") return "https://usop.in";
+  return origin;
+}
+
+/** `/auth?error=<code>` with the validated path to return to, when there is one. */
+export function authErrorUrl(error: string, next?: string | null): string {
+  const safe = safeNextPath(next);
+  const params = new URLSearchParams();
+  params.set("error", error);
+  if (safe) params.set("next", safe);
+  return `/auth?${params.toString()}`;
+}
