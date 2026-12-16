@@ -36,10 +36,67 @@ test.describe("public map", () => {
 
     await page.waitForURL((u) => u.pathname.startsWith("/auth"));
     const next = new URL(page.url()).searchParams.get("next");
-    expect(next).toBe("/park");
+    expect(next?.startsWith("/slot/")).toBe(true);
     // A relative path only: no scheme, no protocol-relative host.
     expect(next?.startsWith("/")).toBe(true);
     expect(next?.startsWith("//")).toBe(false);
+  });
+
+  test("the window form is visible signed-out and Search is wired", async ({ page }) => {
+    await page.route(/maps\.googleapis\.com/, (r) => r.abort());
+    await page.goto("/park");
+
+    const status = page.getByTestId("public-map-status");
+    await expect(status).toContainText(/spaces shown\./, { timeout: 20_000 });
+    await expect(status).toContainText(/No destination selected/);
+
+    // The form is client-side only: its default arrive (now + 15 min, browser-local time)
+    // and length (2 h) are valid in every timezone, so Search is enabled straight away
+    // and no validation hint is shown before the first click.
+    await expect(page.getByLabel(/When\? Arrive/)).toBeVisible();
+    await expect(page.getByLabel(/Length/)).toBeVisible();
+    await expect(
+      page.getByText(/Length must be|Choose a valid arrival time|Arrival time can't/),
+    ).toHaveCount(0);
+    const search = page.getByRole("button", { name: "Search", exact: true });
+    await expect(search).toBeEnabled();
+
+    await search.click();
+
+    // CI runs with no populated database (and no server-side Supabase key), so the window
+    // search either succeeds with an empty result — the status line becomes
+    // "0 of 0 spaces available for your time." — or fails and the form shows its error
+    // alert. Both are correct signed-out outcomes; wait for either terminal state instead
+    // of requiring a non-empty database.
+    const searchFailed = page
+      .getByRole("alert")
+      .filter({ hasText: "Search failed. Please try again." });
+    await expect
+      .poll(
+        async () => {
+          const text = (await status.textContent()) ?? "";
+          if (/spaces available for your time/.test(text)) return "searched";
+          if ((await searchFailed.count()) > 0) return "unavailable";
+          return "pending";
+        },
+        { timeout: 15_000 },
+      )
+      .not.toBe("pending");
+
+    if (/spaces available for your time/.test((await status.textContent()) ?? "")) {
+      // Search ran, possibly with 0 spaces on an empty database.
+      await expect(searchFailed).toHaveCount(0);
+      await expect(status).toContainText(/No destination selected/);
+    } else {
+      // Search backend unavailable in this environment: the form reports it rather than
+      // pretending the search ran, and the guest stays on the public map.
+      await expect(searchFailed).toBeVisible();
+      await expect(status).toContainText(/spaces shown\./);
+      await expect(search).toBeEnabled();
+    }
+
+    await expect(page.getByText(/Unauthorized/)).toHaveCount(0);
+    await expect(page.getByLabel(/When\? Arrive/)).toBeVisible();
   });
 
   test("the signed-in map is still behind the guard", async ({ page }) => {
