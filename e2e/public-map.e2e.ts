@@ -36,10 +36,31 @@ test.describe("public map", () => {
 
     await page.waitForURL((u) => u.pathname.startsWith("/auth"));
     const next = new URL(page.url()).searchParams.get("next");
-    expect(next).toBe("/park");
+    expect(next?.startsWith("/slot/")).toBe(true);
     // A relative path only: no scheme, no protocol-relative host.
     expect(next?.startsWith("/")).toBe(true);
     expect(next?.startsWith("//")).toBe(false);
+  });
+
+  test("the window form is visible signed-out and Search updates the status line", async ({
+    page,
+  }) => {
+    await page.route(/maps\.googleapis\.com/, (r) => r.abort());
+    await page.goto("/park");
+
+    const status = page.getByTestId("public-map-status");
+    await expect(status).toContainText(/spaces shown\./, { timeout: 20_000 });
+    await expect(status).toContainText(/No destination selected/);
+
+    await expect(page.getByLabel(/When\? Arrive/)).toBeVisible();
+    await expect(page.getByLabel(/Length/)).toBeVisible();
+    const search = page.getByRole("button", { name: "Search", exact: true });
+    await expect(search).toBeEnabled();
+    await search.click();
+
+    await expect(status).toContainText(/spaces available for your time/, { timeout: 15_000 });
+    await expect(status).toContainText(/No destination selected/);
+    await expect(page.getByText(/Unauthorized/)).toHaveCount(0);
   });
 
   test("the signed-in map is still behind the guard", async ({ page }) => {
