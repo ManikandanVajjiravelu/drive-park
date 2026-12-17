@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ClientOnly } from "@/components/ClientOnly";
 import { MapSlotSheet } from "@/components/MapSlotSheet";
 import { PublicHeader } from "@/components/PublicHeader";
@@ -12,6 +12,12 @@ import {
   isValidDuration,
   validateArriveValue,
 } from "@/lib/map-helpers";
+import {
+  publicSlotsQueryKey,
+  resolveSlotsAnchor,
+  shouldRequestLocation,
+  type GeoPoint,
+} from "@/lib/public-map-anchor";
 import type { QuoteReason } from "@/lib/quote";
 import { listPublicSlotsFn } from "@/lib/public-slots.functions";
 import type { PublicSlot } from "@/lib/public-slots";
@@ -20,6 +26,7 @@ import { safeNextPath } from "@/lib/safe-next";
 import { searchSlotsForWindow } from "@/lib/search.functions";
 
 const CHENNAI: [number, number] = [13.05, 80.24];
+const SLOTS_LIMIT = 100;
 
 const REASON_TEXT: Record<QuoteReason, string | null> = {
   ok: null,
@@ -92,18 +99,72 @@ function PublicMapPage() {
   const [arrive, setArrive] = useState(() => localInput(Date.now() + 15 * 60_000));
   const [length, setLength] = useState(2);
   const [win, setWin] = useState<WindowSearch | null>(null);
+  const [location, setLocation] = useState<GeoPoint | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [locationNotice, setLocationNotice] = useState<string | null>(null);
+  const geoRequestedRef = useRef(false);
 
   const lim = DURATION_LIMITS.hourly;
   const lengthOk = isValidDuration(length, lim);
   const arriveCheck = validateArriveValue(arrive);
 
+  // Destination beats browser location, which beats the no-coordinate (top-rated) list.
+  const anchor = resolveSlotsAnchor({ destination, location });
+
+  function requestLocation(userAsked: boolean) {
+    if (
+      !shouldRequestLocation({
+        destination,
+        attempted: geoRequestedRef.current,
+        userAsked,
+      })
+    ) {
+      return;
+    }
+    geoRequestedRef.current = true;
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      if (userAsked) setLocationNotice("Location isn't available on this device.");
+      return;
+    }
+    setLocating(true);
+    if (userAsked) setLocationNotice(null);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setLocating(false);
+        setLocationNotice(null);
+        setLocation({ lat: position.coords.latitude, lng: position.coords.longitude });
+      },
+      (error) => {
+        setLocating(false);
+        // The automatic attempt stays silent — no toast, no alert, no blocking. Only an
+        // explicit tap gets one muted line explaining why the pins did not move.
+        if (userAsked) {
+          setLocationNotice(
+            error.code === error.PERMISSION_DENIED
+              ? "Location permission is off — showing spaces for everyone."
+              : "Couldn't get your location — showing spaces for everyone.",
+          );
+        }
+      },
+      { timeout: 8000 },
+    );
+  }
+
+  // Mirror the signed-in map: ask once on mount, never on every render, and never while a
+  // destination already anchors the search.
+  useEffect(() => {
+    requestLocation(false);
+    // Mount-only on purpose: the automatic request must happen exactly once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const { data, isPending, isError } = useQuery({
-    queryKey: ["public-slots", destination?.lat, destination?.lng],
+    queryKey: publicSlotsQueryKey({ destination, location, limit: SLOTS_LIMIT }),
     queryFn: () =>
       runSlots({
         data: {
-          limit: 100,
-          ...(destination ? { lat: destination.lat, lng: destination.lng } : {}),
+          limit: SLOTS_LIMIT,
+          ...(anchor ? { lat: anchor.lat, lng: anchor.lng } : {}),
         },
       }),
     staleTime: 60_000,
@@ -112,10 +173,11 @@ function PublicMapPage() {
 
   const slots = useMemo(() => (data ?? []).map(toMapSlot), [data]);
   const selected = slots.find((s) => s.id === selectedId) ?? null;
-  // The window search is always anchored: the picked destination when there is one, else
-  // the same fallback center the pins use. Clearing a destination re-anchors to it.
-  const center: [number, number] = destination
-    ? [destination.lat, destination.lng]
+  // One anchor for pins, window search and the camera: destination, then the visitor's
+  // location, then the first pin, then Chennai. Clearing a destination re-anchors to the
+  // location if we already have it.
+  const center: [number, number] = anchor
+    ? [anchor.lat, anchor.lng]
     : data?.[0]
       ? [data[0].public_lat, data[0].public_lng]
       : CHENNAI;
@@ -208,6 +270,7 @@ function PublicMapPage() {
       {/* Pin taps happen on a canvas, so the page state is announced in text. */}
       <p role="status" aria-live="polite" className="sr-only" data-testid="public-map-status">
         {statusText} {destination ? `Destination: ${destination.label}.` : "No destination selected."}
+        {!destination && location ? " Using your location." : ""}
         {win ? " Time search active." : ""}
       </p>
 
@@ -228,7 +291,22 @@ function PublicMapPage() {
         >
           List
         </button>
+        {!destination && (
+          <button
+            type="button"
+            onClick={() => requestLocation(true)}
+            disabled={locating}
+            aria-label="Use my location"
+            className="ml-auto min-h-11 rounded-full border border-border px-4 text-xs font-semibold disabled:opacity-60"
+          >
+            {locating ? "Locating…" : "Use my location"}
+          </button>
+        )}
       </div>
+
+      {locationNotice && !destination && (
+        <p className="px-4 pb-2 text-xs text-muted-foreground">{locationNotice}</p>
+      )}
 
       {destination && (
         <div className="mx-4 mb-2 flex items-center justify-between gap-2 rounded-xl border border-border px-3 py-2 text-xs">
