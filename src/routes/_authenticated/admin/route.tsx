@@ -26,6 +26,7 @@ const tabs = [
   { to: "/admin", label: "Overview" },
   { to: "/admin/users", label: "Users" },
   { to: "/admin/listings", label: "Listings" },
+  { to: "/admin/documents", label: "Documents" },
   { to: "/admin/transactions", label: "Transactions" },
   { to: "/admin/revenue", label: "Revenue" },
   { to: "/admin/disputes", label: "Disputes" },
