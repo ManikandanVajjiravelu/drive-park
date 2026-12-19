@@ -18,15 +18,14 @@ import {
   Car,
   ChevronRight,
   Bell,
-  BadgeCheck,
   ShieldCheck,
-  Clock,
   Heart,
   Wallet,
   LifeBuoy,
   Palette,
 } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { VerifiedHostBadge } from "@/components/VerifiedHostBadge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
 
@@ -42,7 +41,6 @@ function ProfilePage() {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [saving, setSaving] = useState(false);
-  const [reqBusy, setReqBusy] = useState(false);
 
   useEffect(() => {
     if (profile) {
@@ -82,20 +80,6 @@ function ProfilePage() {
     setSaving(false);
   }
 
-  async function requestVerification() {
-    setReqBusy(true);
-    const { error } = await supabase
-      .from("profiles")
-      .update({ verification_status: "pending" })
-      .eq("id", profile!.id);
-    if (error) toast.error(error.message);
-    else {
-      toast.success("Verification requested");
-      qc.invalidateQueries({ queryKey: ["profile"] });
-    }
-    setReqBusy(false);
-  }
-
   async function signOut() {
     await supabase.auth.signOut();
     navigate({ to: "/auth", replace: true });
@@ -132,12 +116,7 @@ function ProfilePage() {
               <span className="px-2 py-0.5 rounded-full bg-primary text-primary-foreground text-xs font-bold uppercase">
                 {profile.role}
               </span>
-              {profile.verified && (
-                <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent text-accent-foreground text-xs font-bold">
-                  <BadgeCheck className="w-3.5 h-3.5" />
-                  Verified
-                </span>
-              )}
+              {profile.verified && <VerifiedHostBadge verifiedHost={profile.verified} />}
             </div>
           </div>
           <Link
@@ -188,31 +167,27 @@ function ProfilePage() {
               <ShieldCheck className="w-4 h-4 text-primary" />
               Host verification
             </h2>
-            {vs === "approved" ? (
-              <div className="mt-2 text-sm text-muted-foreground flex items-center gap-1">
-                <BadgeCheck className="w-4 h-4 text-primary" />
-                Your account is verified. A badge is shown on your slots.
-              </div>
-            ) : vs === "pending" ? (
-              <div className="mt-2 text-sm text-muted-foreground flex items-center gap-1">
-                <Clock className="w-4 h-4" />
-                Under review — we'll notify you.
-              </div>
+            {profile.verified ? (
+              <p className="mt-2 flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+                <VerifiedHostBadge verifiedHost={profile.verified} />
+                Your documents are approved. The badge is shown on your spaces.
+              </p>
             ) : (
-              <>
-                <div className="mt-1 text-xs text-muted-foreground">
-                  Verified hosts get a badge on every slot, which increases driver trust and
-                  bookings.
-                  {vs === "rejected" && " Your last request was declined — you can re-apply."}
-                </div>
-                <button
-                  disabled={reqBusy}
-                  onClick={requestVerification}
-                  className="pressable mt-3 w-full rounded-xl bg-foreground text-background py-2.5 text-sm font-bold disabled:opacity-60"
-                >
-                  Request verification
-                </button>
-              </>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {vs === "pending"
+                  ? "Your documents are under review — we'll notify you."
+                  : vs === "rejected"
+                    ? "Your last document was rejected — see the reason and upload a new file."
+                    : "Upload your ID proof and ownership proof to get the Verified host badge. Verified hosts get a badge on every space, which increases driver trust and bookings."}
+              </p>
+            )}
+            {!profile.verified && (
+              <Link
+                to="/verification"
+                className="pressable mt-3 inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-foreground px-4 text-sm font-bold text-background"
+              >
+                {vs === "pending" ? "View verification status" : "Verify your documents"}
+              </Link>
             )}
           </div>
         )}

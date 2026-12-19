@@ -3,8 +3,8 @@
  *
  * The read behind this runs with the service-role client, so row-level security is not
  * what protects the private columns here — this allow-list is. Keep the two in step:
- * `PublicSlot` and `PUBLIC_SLOT_FIELDS` must stay identical, and `toPublicSlot` builds
- * the object field by field so an extra column in the database can never ride along.
+ * `PublicSlot` and `PUBLIC_SLOT_RESPONSE_FIELDS` must stay identical, and `toPublicSlot`
+ * builds the object field by field so an extra column in the database can never ride along.
  */
 import type { Database } from "@/integrations/supabase/types";
 import { haversineKm } from "./map-helpers";
@@ -28,6 +28,11 @@ export type PublicSlot = {
   disabled_access: boolean;
   /** Includes "ev", which is what the pin renderer badges on. */
   slot_type: SlotType;
+  /**
+   * True only when the owner's latest id_proof and latest ownership_proof are both
+   * approved. Computed on the server from owner_documents; not a column on slots.
+   */
+  verifiedHost: boolean;
 };
 
 export const PUBLIC_SLOT_FIELDS = [
@@ -46,13 +51,24 @@ export const PUBLIC_SLOT_FIELDS = [
   "slot_type",
 ] as const;
 
+/** Exactly the keys a public response may carry: the 13 DB columns + the derived badge. */
+export const PUBLIC_SLOT_RESPONSE_FIELDS = [...PUBLIC_SLOT_FIELDS, "verifiedHost"] as const;
+
 /**
  * Read only to decide whether a row may be published; never returned.
  * Selecting them lets the visibility rule be a pure, testable predicate.
  */
 export const PUBLIC_SLOT_FILTER_COLUMNS = ["approval_status", "archived", "is_available"] as const;
 
+/** Public, server-selectable columns. Never includes owner_id or any other private column. */
 export const PUBLIC_SLOT_COLUMNS = [...PUBLIC_SLOT_FIELDS, ...PUBLIC_SLOT_FILTER_COLUMNS].join(", ");
+
+/**
+ * Server-only select used by public-slots.server.ts: the public + filter columns plus
+ * owner_id, which is only read to look up the owner's verification state and is dropped
+ * by toPublicSlot. Never return this string in a public response.
+ */
+export const PUBLIC_SLOT_LOOKUP_COLUMNS = `${PUBLIC_SLOT_COLUMNS}, owner_id`;
 
 /** Columns that must never appear in a public response. */
 export const PRIVATE_SLOT_FIELDS = [
@@ -66,6 +82,11 @@ export const PRIVATE_SLOT_FIELDS = [
   "owner_id",
 ] as const;
 
+/** Only a strict boolean true shows the "Verified host" badge; everything else is false. */
+export function verifiedHostFlag(value: unknown): boolean {
+  return value === true;
+}
+
 export type PublicSlotRow = Record<string, unknown> & {
   approval_status?: string | null;
   archived?: boolean | null;
@@ -78,9 +99,10 @@ export function isPublicSlotVisible(row: PublicSlotRow): boolean {
 
 /**
  * Strict, field-by-field projection. Returns null for a row the public may not see and
- * for one that cannot be pinned (no approximate point yet).
+ * for one that cannot be pinned (no approximate point yet). `verifiedHost` is passed in
+ * from the server's owner lookup; anything other than boolean true becomes false.
  */
-export function toPublicSlot(row: PublicSlotRow): PublicSlot | null {
+export function toPublicSlot(row: PublicSlotRow, verifiedHost: unknown = false): PublicSlot | null {
   if (!isPublicSlotVisible(row)) return null;
 
   const id = row.id;
@@ -106,6 +128,7 @@ export function toPublicSlot(row: PublicSlotRow): PublicSlot | null {
     cctv: row.cctv === true,
     disabled_access: row.disabled_access === true,
     slot_type: slotType as SlotType,
+    verifiedHost: verifiedHostFlag(verifiedHost),
   };
 }
 

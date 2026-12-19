@@ -20,6 +20,7 @@ import { sendBookingConfirmation } from "@/lib/emails.functions";
 import { toast } from "sonner";
 import { QRCodeSVG } from "qrcode.react";
 import { RouteError, RouteNotFound } from "@/components/RouteError";
+import { VerifiedHostBadge } from "@/components/VerifiedHostBadge";
 import {
   ArrowLeft,
   Star,
@@ -29,7 +30,6 @@ import {
   Navigation2,
   Share2,
   ShieldCheck,
-  BadgeCheck,
   Heart,
   Phone,
   MessageCircle,
@@ -467,17 +467,9 @@ function SlotDetail() {
           )}
         </div>
         <div className="absolute bottom-4 left-5 right-5 text-white">
-          <h1 className="text-2xl font-black leading-tight drop-shadow flex items-center gap-2">
+          <h1 className="text-2xl font-black leading-tight drop-shadow flex flex-wrap items-center gap-2">
             {slot.name}
-            {owner?.verified && (
-              <span
-                title="Verified host"
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white text-black text-[10px] font-black"
-              >
-                <BadgeCheck className="w-3.5 h-3.5" />
-                VERIFIED
-              </span>
-            )}
+            <VerifiedHostBadge verifiedHost={owner?.verified} />
           </h1>
           <div className="flex items-center gap-3 mt-1 text-sm">
             <span className="flex items-center gap-1">

@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -64,35 +64,14 @@ function AdminUsers() {
               )}
             </div>
           </div>
+          <p className="mt-3 text-xs text-muted-foreground">
+            Host verification is managed from the{" "}
+            <Link to="/admin/documents" className="font-semibold underline underline-offset-2">
+              Documents
+            </Link>{" "}
+            tab. The pills above are read-only.
+          </p>
           <div className="mt-3 flex flex-wrap gap-2">
-            {u.verification_status !== "approved" && (
-              <AdminButton
-                onClick={() =>
-                  patch(
-                    u.user_id,
-                    { verified: true, verification_status: "approved" },
-                    "Identity verified",
-                  )
-                }
-              >
-                Verify
-              </AdminButton>
-            )}
-            {u.verification_status === "pending" && (
-              <AdminButton
-                variant="ghost"
-                onClick={() => {
-                  const note = prompt("Reason for rejection?") ?? "";
-                  patch(
-                    u.user_id,
-                    { verified: false, verification_status: "rejected", verification_note: note },
-                    "Verification rejected",
-                  );
-                }}
-              >
-                Reject
-              </AdminButton>
-            )}
             {u.suspended ? (
               <AdminButton
                 variant="ghost"
