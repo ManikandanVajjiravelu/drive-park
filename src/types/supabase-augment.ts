@@ -331,5 +331,16 @@ export type Database = BaseDatabase & {
       slot_type: "standard_car" | "compact_car" | "suv_large" | "two_wheeler" | "ev_charging" | "premium_covered" | "valet_handicapped";
       lot_tier: "T1" | "T2" | "T3" | "T4";
     } & BaseDatabase["public"]["Enums"];
+    // Migration 0011: owner verification. The generated types predate these RPCs.
+    Functions: BaseDatabase["public"]["Functions"] & {
+      my_verification_status: {
+        Args: never;
+        Returns: {
+          id_proof: "pending" | "approved" | "rejected" | null;
+          ownership_proof: "pending" | "approved" | "rejected" | null;
+          verified: boolean;
+        };
+      };
+    };
   };
 };

@@ -3,11 +3,16 @@ import { ThemeQuickToggle } from "@/components/ThemeToggle";
 import { useMySlots, useOwnerBookings } from "@/lib/queries";
 import { FULL_FLAG_WINDOW_HOURS } from "@/lib/quote";
 import { supabase } from "@/integrations/supabase/client";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { Plus, DollarSign, Pencil, Trash2, Clock, MapPin } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/states";
+import type { Database as AugmentedDatabase } from "@/types/supabase-augment";
+import { LISTING_PROGRESS_LABELS, listingProgress } from "@/lib/owner-verification";
+
+const augDb = supabase as unknown as SupabaseClient<AugmentedDatabase>;
 
 export const Route = createFileRoute("/_authenticated/my-slots")({
   component: MySlots,
@@ -21,6 +26,19 @@ function MySlots() {
   const { data: slots = [], isLoading, isError, error, refetch } = useMySlots();
   const qc = useQueryClient();
   const { data: bookings = [] } = useOwnerBookings();
+  const verification = useQuery({
+    queryKey: ["my-verification"],
+    queryFn: async () => {
+      const { data, error } = await augDb.rpc("my_verification_status");
+      if (error) throw error;
+      return data;
+    },
+    retry: false,
+  });
+  // undefined while the RPC is loading or failed: the banner stays hidden and pending
+  // listings wait for a known answer before showing a Waiting line.
+  const ownerVerified =
+    verification.isSuccess && verification.data ? verification.data.verified : undefined;
   const openCount = (slotId: string) =>
     bookings.filter(
       (b) => b.slot_id === slotId && (b.status === "upcoming" || b.status === "active"),
@@ -84,9 +102,30 @@ function MySlots() {
   const active = slots.filter((s) => !s.archived);
   const archived = slots.filter((s) => s.archived);
 
+  function progressFor(approvalStatus: string | null | undefined) {
+    if (approvalStatus === "approved") return "approved" as const;
+    if (approvalStatus === "rejected") return "rejected" as const;
+    if (typeof ownerVerified !== "boolean") return null;
+    return listingProgress({ approvalStatus, ownerVerified });
+  }
+
   return (
     <div className="pb-24">
       <SlotsHeader />
+      {verification.isSuccess && verification.data?.verified === false && (
+        <div className="mx-4 mt-4 rounded-2xl border border-border bg-card p-4 md:mx-8">
+          <p className="text-sm font-bold">Verify your documents to get your spaces approved</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Upload an ID proof and an ownership proof. Only Usop admins can see them.
+          </p>
+          <Link
+            to="/verification"
+            className="pressable mt-3 inline-flex min-h-11 items-center justify-center rounded-xl bg-primary px-4 text-xs font-bold text-primary-foreground"
+          >
+            Verify documents
+          </Link>
+        </div>
+      )}
       <div className="grid grid-cols-1 gap-4 px-4 py-4 md:grid-cols-2 lg:grid-cols-3 lg:gap-6 lg:px-8 lg:py-6">
         {active.map((s) => (
           <div
@@ -102,6 +141,18 @@ function MySlots() {
                 </div>
                 <ApprovalBadge status={s.approval_status} />
               </div>
+              {(() => {
+                const progress = progressFor(s.approval_status);
+                if (!progress || progress === "rejected") return null;
+                return (
+                  <p
+                    data-testid={`listing-progress-${s.id}`}
+                    className="mt-1 text-xs font-semibold text-muted-foreground"
+                  >
+                    {LISTING_PROGRESS_LABELS[progress]}
+                  </p>
+                );
+              })()}
               {s.approval_status === "rejected" && s.approval_note && (
                 <p className="mt-1 text-xs text-destructive">Reason: {s.approval_note}</p>
               )}

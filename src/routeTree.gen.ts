@@ -31,12 +31,14 @@ import { Route as AuthenticatedProfileRouteImport } from './routes/_authenticate
 import { Route as AuthenticatedReservationsRouteImport } from './routes/_authenticated/reservations'
 import { Route as AuthenticatedSavedRouteImport } from './routes/_authenticated/saved'
 import { Route as AuthenticatedVehiclesRouteImport } from './routes/_authenticated/vehicles'
+import { Route as AuthenticatedVerificationRouteImport } from './routes/_authenticated/verification'
 import { Route as AuthenticatedWalletRouteImport } from './routes/_authenticated/wallet'
 import { Route as AuthCallbackRouteImport } from './routes/auth.callback'
 import { Route as ScanTokenRouteImport } from './routes/scan.$token'
 import { Route as AuthenticatedAdminIndexRouteImport } from './routes/_authenticated/admin/index'
 import { Route as AuthenticatedAdminAnnouncementsRouteImport } from './routes/_authenticated/admin/announcements'
 import { Route as AuthenticatedAdminDisputesRouteImport } from './routes/_authenticated/admin/disputes'
+import { Route as AuthenticatedAdminDocumentsRouteImport } from './routes/_authenticated/admin/documents'
 import { Route as AuthenticatedAdminListingsRouteImport } from './routes/_authenticated/admin/listings'
 import { Route as AuthenticatedAdminPromosRouteImport } from './routes/_authenticated/admin/promos'
 import { Route as AuthenticatedAdminRevenueRouteImport } from './routes/_authenticated/admin/revenue'
@@ -170,6 +172,12 @@ const AuthenticatedVehiclesRoute = AuthenticatedVehiclesRouteImport.update({
   path: '/vehicles',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedVerificationRoute =
+  AuthenticatedVerificationRouteImport.update({
+    id: '/verification',
+    path: '/verification',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedWalletRoute = AuthenticatedWalletRouteImport.update({
   id: '/wallet',
   path: '/wallet',
@@ -200,6 +208,12 @@ const AuthenticatedAdminDisputesRoute =
   AuthenticatedAdminDisputesRouteImport.update({
     id: '/disputes',
     path: '/disputes',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminDocumentsRoute =
+  AuthenticatedAdminDocumentsRouteImport.update({
+    id: '/documents',
+    path: '/documents',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
 const AuthenticatedAdminListingsRoute =
@@ -341,11 +355,13 @@ export interface FileRoutesByFullPath {
   '/reservations': typeof AuthenticatedReservationsRoute
   '/saved': typeof AuthenticatedSavedRoute
   '/vehicles': typeof AuthenticatedVehiclesRoute
+  '/verification': typeof AuthenticatedVerificationRoute
   '/wallet': typeof AuthenticatedWalletRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/scan/$token': typeof ScanTokenRoute
   '/admin/announcements': typeof AuthenticatedAdminAnnouncementsRoute
   '/admin/disputes': typeof AuthenticatedAdminDisputesRoute
+  '/admin/documents': typeof AuthenticatedAdminDocumentsRoute
   '/admin/listings': typeof AuthenticatedAdminListingsRoute
   '/admin/promos': typeof AuthenticatedAdminPromosRoute
   '/admin/revenue': typeof AuthenticatedAdminRevenueRoute
@@ -390,11 +406,13 @@ export interface FileRoutesByTo {
   '/reservations': typeof AuthenticatedReservationsRoute
   '/saved': typeof AuthenticatedSavedRoute
   '/vehicles': typeof AuthenticatedVehiclesRoute
+  '/verification': typeof AuthenticatedVerificationRoute
   '/wallet': typeof AuthenticatedWalletRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/scan/$token': typeof ScanTokenRoute
   '/admin/announcements': typeof AuthenticatedAdminAnnouncementsRoute
   '/admin/disputes': typeof AuthenticatedAdminDisputesRoute
+  '/admin/documents': typeof AuthenticatedAdminDocumentsRoute
   '/admin/listings': typeof AuthenticatedAdminListingsRoute
   '/admin/promos': typeof AuthenticatedAdminPromosRoute
   '/admin/revenue': typeof AuthenticatedAdminRevenueRoute
@@ -442,11 +460,13 @@ export interface FileRoutesById {
   '/_authenticated/reservations': typeof AuthenticatedReservationsRoute
   '/_authenticated/saved': typeof AuthenticatedSavedRoute
   '/_authenticated/vehicles': typeof AuthenticatedVehiclesRoute
+  '/_authenticated/verification': typeof AuthenticatedVerificationRoute
   '/_authenticated/wallet': typeof AuthenticatedWalletRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/scan/$token': typeof ScanTokenRoute
   '/_authenticated/admin/announcements': typeof AuthenticatedAdminAnnouncementsRoute
   '/_authenticated/admin/disputes': typeof AuthenticatedAdminDisputesRoute
+  '/_authenticated/admin/documents': typeof AuthenticatedAdminDocumentsRoute
   '/_authenticated/admin/listings': typeof AuthenticatedAdminListingsRoute
   '/_authenticated/admin/promos': typeof AuthenticatedAdminPromosRoute
   '/_authenticated/admin/revenue': typeof AuthenticatedAdminRevenueRoute
@@ -494,11 +514,13 @@ export interface FileRouteTypes {
     | '/reservations'
     | '/saved'
     | '/vehicles'
+    | '/verification'
     | '/wallet'
     | '/auth/callback'
     | '/scan/$token'
     | '/admin/announcements'
     | '/admin/disputes'
+    | '/admin/documents'
     | '/admin/listings'
     | '/admin/promos'
     | '/admin/revenue'
@@ -543,11 +565,13 @@ export interface FileRouteTypes {
     | '/reservations'
     | '/saved'
     | '/vehicles'
+    | '/verification'
     | '/wallet'
     | '/auth/callback'
     | '/scan/$token'
     | '/admin/announcements'
     | '/admin/disputes'
+    | '/admin/documents'
     | '/admin/listings'
     | '/admin/promos'
     | '/admin/revenue'
@@ -594,11 +618,13 @@ export interface FileRouteTypes {
     | '/_authenticated/reservations'
     | '/_authenticated/saved'
     | '/_authenticated/vehicles'
+    | '/_authenticated/verification'
     | '/_authenticated/wallet'
     | '/auth/callback'
     | '/scan/$token'
     | '/_authenticated/admin/announcements'
     | '/_authenticated/admin/disputes'
+    | '/_authenticated/admin/documents'
     | '/_authenticated/admin/listings'
     | '/_authenticated/admin/promos'
     | '/_authenticated/admin/revenue'
@@ -801,6 +827,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedVehiclesRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/verification': {
+      id: '/_authenticated/verification'
+      path: '/verification'
+      fullPath: '/verification'
+      preLoaderRoute: typeof AuthenticatedVerificationRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/wallet': {
       id: '/_authenticated/wallet'
       path: '/wallet'
@@ -841,6 +874,13 @@ declare module '@tanstack/react-router' {
       path: '/disputes'
       fullPath: '/admin/disputes'
       preLoaderRoute: typeof AuthenticatedAdminDisputesRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/documents': {
+      id: '/_authenticated/admin/documents'
+      path: '/documents'
+      fullPath: '/admin/documents'
+      preLoaderRoute: typeof AuthenticatedAdminDocumentsRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
     '/_authenticated/admin/listings': {
@@ -996,6 +1036,7 @@ declare module '@tanstack/react-router' {
 interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminAnnouncementsRoute: typeof AuthenticatedAdminAnnouncementsRoute
   AuthenticatedAdminDisputesRoute: typeof AuthenticatedAdminDisputesRoute
+  AuthenticatedAdminDocumentsRoute: typeof AuthenticatedAdminDocumentsRoute
   AuthenticatedAdminListingsRoute: typeof AuthenticatedAdminListingsRoute
   AuthenticatedAdminPromosRoute: typeof AuthenticatedAdminPromosRoute
   AuthenticatedAdminRevenueRoute: typeof AuthenticatedAdminRevenueRoute
@@ -1009,6 +1050,7 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
   {
     AuthenticatedAdminAnnouncementsRoute: AuthenticatedAdminAnnouncementsRoute,
     AuthenticatedAdminDisputesRoute: AuthenticatedAdminDisputesRoute,
+    AuthenticatedAdminDocumentsRoute: AuthenticatedAdminDocumentsRoute,
     AuthenticatedAdminListingsRoute: AuthenticatedAdminListingsRoute,
     AuthenticatedAdminPromosRoute: AuthenticatedAdminPromosRoute,
     AuthenticatedAdminRevenueRoute: AuthenticatedAdminRevenueRoute,
@@ -1039,6 +1081,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedReservationsRoute: typeof AuthenticatedReservationsRoute
   AuthenticatedSavedRoute: typeof AuthenticatedSavedRoute
   AuthenticatedVehiclesRoute: typeof AuthenticatedVehiclesRoute
+  AuthenticatedVerificationRoute: typeof AuthenticatedVerificationRoute
   AuthenticatedWalletRoute: typeof AuthenticatedWalletRoute
   AuthenticatedAvailabilityIdRoute: typeof AuthenticatedAvailabilityIdRoute
   AuthenticatedEditSlotIdRoute: typeof AuthenticatedEditSlotIdRoute
@@ -1062,6 +1105,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedReservationsRoute: AuthenticatedReservationsRoute,
   AuthenticatedSavedRoute: AuthenticatedSavedRoute,
   AuthenticatedVehiclesRoute: AuthenticatedVehiclesRoute,
+  AuthenticatedVerificationRoute: AuthenticatedVerificationRoute,
   AuthenticatedWalletRoute: AuthenticatedWalletRoute,
   AuthenticatedAvailabilityIdRoute: AuthenticatedAvailabilityIdRoute,
   AuthenticatedEditSlotIdRoute: AuthenticatedEditSlotIdRoute,
@@ -1108,13 +1152,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}
