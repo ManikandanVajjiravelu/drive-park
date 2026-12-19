@@ -6,6 +6,7 @@ import { ClientOnly } from "@/components/ClientOnly";
 import { MapSlotSheet } from "@/components/MapSlotSheet";
 import { PublicHeader } from "@/components/PublicHeader";
 import SlotMap from "@/components/SlotMap";
+import { VerifiedHostBadge } from "@/components/VerifiedHostBadge";
 import { DURATION_LIMITS } from "@/lib/bookings.schema";
 import {
   WINDOW_OUTSIDE_LABEL,
@@ -172,6 +173,11 @@ function PublicMapPage() {
   });
 
   const slots = useMemo(() => (data ?? []).map(toMapSlot), [data]);
+  // PublicSlot carries the server-computed badge; the Slot DTO used by the map does not.
+  const verifiedHostById = useMemo(
+    () => new Map((data ?? []).map((slot) => [slot.id, slot.verifiedHost])),
+    [data],
+  );
   const selected = slots.find((s) => s.id === selectedId) ?? null;
   // One anchor for pins, window search and the camera: destination, then the visitor's
   // location, then the first pin, then Chennai. Clearing a destination re-anchors to the
@@ -407,7 +413,10 @@ function PublicMapPage() {
                 className="flex items-center justify-between gap-3 border-b border-border py-3"
               >
                 <div className="min-w-0">
-                  <div className="truncate font-semibold">{slot.name}</div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="truncate font-semibold">{slot.name}</span>
+                    <VerifiedHostBadge verifiedHost={verifiedHostById.get(slot.id)} />
+                  </div>
                   <div className="text-xs text-muted-foreground">
                     {slot.approx_area} · {priceLabel}
                   </div>
@@ -444,6 +453,7 @@ function PublicMapPage() {
           {selected && (
             <MapSlotSheet
               slot={selected}
+              verifiedHost={verifiedHostById.get(selected.id) === true}
               walk={null}
               priceText={
                 windowPrices?.get(selected.id)?.total != null

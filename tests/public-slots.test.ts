@@ -3,6 +3,8 @@ import {
   PRIVATE_SLOT_FIELDS,
   PUBLIC_SLOT_COLUMNS,
   PUBLIC_SLOT_FIELDS,
+  PUBLIC_SLOT_LOOKUP_COLUMNS,
+  PUBLIC_SLOT_RESPONSE_FIELDS,
   PUBLIC_SLOTS_DEFAULT_LIMIT,
   PUBLIC_SLOTS_MAX_LIMIT,
   PUBLIC_SLOTS_RADIUS_KM,
@@ -12,6 +14,7 @@ import {
   publicSlotsCacheKey,
   rankPublicSlots,
   toPublicSlot,
+  verifiedHostFlag,
   type PublicSlot,
   type PublicSlotRow,
 } from "../src/lib/public-slots";
@@ -59,16 +62,42 @@ describe("public slot allow-list", () => {
     for (const field of PUBLIC_SLOT_FIELDS) {
       expect(selected).toContain(field);
     }
+    // owner_id and the derived badge are never part of the public select.
+    expect(selected).not.toContain("owner_id");
+    expect(selected).not.toContain("verifiedHost");
   });
 
-  it("returns exactly the thirteen public fields, even when the row carries more", () => {
+  it("adds owner_id only in the server-only lookup select", () => {
+    const lookup = PUBLIC_SLOT_LOOKUP_COLUMNS.split(",").map((c) => c.trim());
+    for (const field of PUBLIC_SLOT_FIELDS) expect(lookup).toContain(field);
+    for (const filter of ["approval_status", "archived", "is_available"]) {
+      expect(lookup).toContain(filter);
+    }
+    expect(lookup).toContain("owner_id");
+    for (const column of PRIVATE_SLOT_FIELDS) {
+      if (column === "owner_id") continue;
+      expect(lookup).not.toContain(column);
+    }
+  });
+
+  it("returns exactly the fourteen response fields, even when the row carries more", () => {
     const mapped = toPublicSlot(leakyRow);
     expect(mapped).not.toBeNull();
-    expect(Object.keys(mapped!).sort()).toEqual([...PUBLIC_SLOT_FIELDS].sort());
+    expect(Object.keys(mapped!).sort()).toEqual([...PUBLIC_SLOT_RESPONSE_FIELDS].sort());
+    expect(PUBLIC_SLOT_RESPONSE_FIELDS).toHaveLength(14);
+    expect(PUBLIC_SLOT_FIELDS).toHaveLength(13);
+    expect(mapped!.verifiedHost).toBe(false);
+  });
+
+  it("publishes verifiedHost only when the server passes a strict true", () => {
+    expect(toPublicSlot(leakyRow, true)!.verifiedHost).toBe(true);
+    for (const notTrue of [false, null, undefined, "true", 1, {}, []]) {
+      expect(toPublicSlot(leakyRow, notTrue)!.verifiedHost).toBe(false);
+    }
   });
 
   it("serialises without any private field name or value", () => {
-    const mapped = toPublicSlot(leakyRow)!;
+    const mapped = toPublicSlot(leakyRow, true)!;
     // Compare keys and exact JSON keys, never bare substrings: "public_lat" contains
     // "lat" and "public_lng" contains "lng", so a substring check would false-positive.
     const json = JSON.stringify(mapped);
@@ -79,6 +108,7 @@ describe("public slot allow-list", () => {
     expect(json).not.toContain("Phoenix Marketcity");
     expect(json).not.toContain("Gate 4");
     expect(json).not.toContain("owner-secret-uuid");
+    expect(json).toContain('"verifiedHost":true');
   });
 
   it("publishes only approved, live and available rows", () => {
@@ -121,6 +151,15 @@ describe("public slot allow-list", () => {
   });
 });
 
+describe("verifiedHostFlag", () => {
+  it("is true only for a strict boolean true", () => {
+    expect(verifiedHostFlag(true)).toBe(true);
+    for (const value of [false, null, undefined, "true", "1", 1, {}, [], Number.NaN]) {
+      expect(verifiedHostFlag(value)).toBe(false);
+    }
+  });
+});
+
 const publicSlot = (id: string, lat: number, lng: number): PublicSlot => ({
   id,
   name: id,
@@ -135,6 +174,7 @@ const publicSlot = (id: string, lat: number, lng: number): PublicSlot => ({
   cctv: false,
   disabled_access: false,
   slot_type: "standard_car",
+  verifiedHost: false,
 });
 
 describe("public slot listing helpers", () => {

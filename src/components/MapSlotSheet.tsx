@@ -1,6 +1,7 @@
 import { Navigation, X } from "lucide-react";
 import type { Slot } from "@/lib/queries";
 import { buildDirectionsUrl } from "@/lib/map-helpers";
+import { VerifiedHostBadge } from "@/components/VerifiedHostBadge";
 
 /**
  * The selected-space sheet that slides up over the map.
@@ -11,6 +12,8 @@ import { buildDirectionsUrl } from "@/lib/map-helpers";
  */
 export type MapSlotSheetProps = {
   slot: Slot;
+  /** Server-computed owner verification; only a strict true shows the Verified host badge. */
+  verifiedHost?: boolean | null;
   /** "~4 min from you", already formatted by the caller. */
   walk: string | null;
   /** Window total or listed rate, already formatted. */
@@ -24,6 +27,7 @@ export type MapSlotSheetProps = {
 
 export function MapSlotSheet({
   slot,
+  verifiedHost,
   walk,
   priceText,
   statusText,
@@ -62,7 +66,10 @@ export function MapSlotSheet({
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <h2 className="truncate font-bold">{slot.name}</h2>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2 className="truncate font-bold">{slot.name}</h2>
+                <VerifiedHostBadge verifiedHost={verifiedHost} />
+              </div>
               <div className="truncate text-xs text-muted-foreground">
                 {slot.approx_area}
                 {walk ? ` · ${walk}` : ""}

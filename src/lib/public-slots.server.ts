@@ -6,12 +6,13 @@ import {
   PUBLIC_SLOTS_CACHE_TTL_MS,
   PUBLIC_SLOTS_MAX_ROWS,
   PUBLIC_SLOTS_RADIUS_KM,
-  PUBLIC_SLOT_COLUMNS,
+  PUBLIC_SLOT_LOOKUP_COLUMNS,
   boundingBoxFor,
   clampPublicSlotsLimit,
   publicSlotsCacheKey,
   rankPublicSlots,
   toPublicSlot,
+  verifiedHostFlag,
   type BoundingBox,
   type PublicSlot,
   type PublicSlotRow,
@@ -21,6 +22,11 @@ import {
 // ./public-slots.ts, not this type, is what constrains what leaves the server.
 type SlotsDb = {
   from: (table: "slots") => any;
+};
+
+/** Loose view of the admin client's rpc(); only owner_documents_approved is called. */
+type OwnerVerificationRpc = {
+  rpc?: (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error?: unknown }>;
 };
 
 export type ListPublicSlotsOptions = {
@@ -39,11 +45,14 @@ export function clearPublicSlotsCache(): void {
   cache.clear();
 }
 
-/** Shared DB-side visibility filter; private columns are never selected or returned. */
+/**
+ * Shared DB-side visibility filter. owner_id is selected server-only (lookup columns) and
+ * dropped by toPublicSlot; no private column is ever returned.
+ */
 function publicSlotsQuery(db: SlotsDb) {
   return db
     .from("slots")
-    .select(PUBLIC_SLOT_COLUMNS)
+    .select(PUBLIC_SLOT_LOOKUP_COLUMNS)
     .eq("approval_status", "approved")
     .eq("archived", false)
     .eq("is_available", true)
@@ -52,10 +61,45 @@ function publicSlotsQuery(db: SlotsDb) {
     .not("slot_type", "is", null);
 }
 
-function mapRows(rows: readonly PublicSlotRow[]): PublicSlot[] {
+/**
+ * Owner verification via the existing database function (service_role execute only).
+ * A missing rpc, an error or an unexpected result fails closed to false: the list still
+ * serves and the badge is simply hidden.
+ */
+async function lookupVerifiedHost(db: SlotsDb, ownerId: string): Promise<boolean> {
+  const rpc = (db as unknown as OwnerVerificationRpc).rpc;
+  if (typeof rpc !== "function") return false;
+  try {
+    const { data, error } = await rpc.call(db, "owner_documents_approved", { _owner: ownerId });
+    if (error) return false;
+    return verifiedHostFlag(data);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Map rows through the allow-list, resolving owner verification once per distinct owner in
+ * this request (a per-request Map, not a global cache). owner_id is read only here.
+ */
+async function mapRows(db: SlotsDb, rows: readonly PublicSlotRow[]): Promise<PublicSlot[]> {
+  const verifiedByOwner = new Map<string, boolean>();
   const out: PublicSlot[] = [];
   for (const row of rows) {
-    const mapped = toPublicSlot(row);
+    // Usable owner id = a string with non-whitespace content. The trimmed value is the
+    // cache key and the RPC argument; row.owner_id is never rewritten.
+    const ownerId = typeof row.owner_id === "string" ? row.owner_id.trim() : "";
+    let verified = false;
+    if (ownerId) {
+      const cached = verifiedByOwner.get(ownerId);
+      if (cached !== undefined) {
+        verified = cached;
+      } else {
+        verified = await lookupVerifiedHost(db, ownerId);
+        verifiedByOwner.set(ownerId, verified);
+      }
+    }
+    const mapped = toPublicSlot(row, verified);
     if (mapped) out.push(mapped);
   }
   return out;
@@ -105,7 +149,7 @@ export async function listPublicSlots(
     const lng = options.lng as number;
     const box = boundingBoxFor(lat, lng, PUBLIC_SLOTS_RADIUS_KM);
     const rows = await fetchBoxRows(db, box);
-    slots = rankPublicSlots(mapRows(rows), {
+    slots = rankPublicSlots(await mapRows(db, rows), {
       lat,
       lng,
       limit,
@@ -118,7 +162,7 @@ export async function listPublicSlots(
       .order("id")
       .limit(limit);
     if (error) throw error;
-    slots = mapRows((data ?? []) as PublicSlotRow[]).slice(0, limit);
+    slots = (await mapRows(db, (data ?? []) as PublicSlotRow[])).slice(0, limit);
   }
 
   // Keep the in-isolate cache bounded: drop expired entries, then the oldest insertion.
