@@ -10,89 +10,164 @@ const SITE_NAME = "Usop";
 const FROM_EMAIL = "noreply@usop.in";
 const FROM = `${SITE_NAME} <${FROM_EMAIL}>`;
 
+const RESEND_ENDPOINT = "https://api.resend.com/emails";
+
+/** Upper bound on how long we wait for Resend's HTTP response. */
+export const EMAIL_SEND_TIMEOUT_MS = 10_000;
+
+export type SendTemplateEmailFailureReason =
+  // Kept in the union for compatibility with existing consumers; the Resend path
+  // never emits it.
+  | "recipient_suppressed"
+  | "not_configured"
+  | "invalid_input"
+  | "bad_request"
+  | "provider_error"
+  | "timeout";
+
 export type SendTemplateEmailResult =
   | { sent: true }
-  | { sent: false; reason: "recipient_suppressed" | "not_configured" };
+  | { sent: false; reason: SendTemplateEmailFailureReason };
 
 export interface SendTemplateEmailOptions {
   templateData?: Record<string, any>;
-  /** Dedupes retries of the same logical send; defaults to a random UUID (no dedupe). */
+  /**
+   * Dedupes retries of the same logical send. When omitted (or blank), no
+   * Idempotency-Key header is sent and the provider treats the call as a new send.
+   */
   idempotencyKey?: string;
   replyTo?: string;
 }
 
+function nonEmpty(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
 /**
- * Renders a registered template and sends it through the transactional email
- * provider. Expected non-successes are returned, not thrown: a suppressed
- * recipient, and a missing provider configuration (no RESEND_API_KEY). Callers
- * such as the booking-confirmation flow therefore never fail because of email.
+ * Log a failure with only fixed, non-PII facts: template name, fixed reason and, when
+ * there is one, the HTTP status. Never log the recipient, subject, template data,
+ * html/text, provider response body, API key or raw error message.
+ */
+function logFailure(
+  templateName: string,
+  reason: SendTemplateEmailFailureReason,
+  status?: number,
+): void {
+  const statusText = status === undefined ? "" : ` status=${status}`;
+  console.warn(`[email] send failed template="${templateName}" reason=${reason}${statusText}`);
+}
+
+/**
+ * Renders a registered template and delivers it through Resend's HTTP API.
+ *
+ * Never throws into callers: every failure is returned as `{ sent: false, reason }` with
+ * a fixed code, so booking and notification flows keep working when email is down or
+ * misconfigured. `RESEND_API_KEY` is read per call so the runtime environment is
+ * respected. Provider response bodies are never read or logged.
  */
 export async function sendTemplateEmail(
   templateName: string,
   to: string,
   options: SendTemplateEmailOptions = {},
 ): Promise<SendTemplateEmailResult> {
-  const template = TEMPLATES[templateName];
+  // Own-property lookup: prototype keys ("toString", etc.) must never resolve as templates.
+  const template = Object.hasOwn(TEMPLATES, templateName) ? TEMPLATES[templateName] : undefined;
   if (!template) {
-    throw new Error(
-      `Template '${templateName}' not found. Available: ${Object.keys(TEMPLATES).join(", ")}`,
-    );
+    console.warn("[email] send failed reason=invalid_input (unknown template)");
+    return { sent: false, reason: "invalid_input" };
   }
 
   // Template-level `to` takes precedence — notification templates always
   // send to their fixed address.
-  const recipient = template.to || to;
-  if (!recipient) {
-    throw new Error("Recipient is required (the template defines no fixed recipient)");
+  const rawRecipient = template.to || to;
+  const recipient = typeof rawRecipient === "string" ? rawRecipient.trim() : "";
+  if (!nonEmpty(recipient)) {
+    logFailure(templateName, "invalid_input");
+    return { sent: false, reason: "invalid_input" };
   }
 
-  const apiKey = process.env.RESEND_API_KEY;
+  // Read per call and trim: values can be blank in an unset environment, and tests
+  // (or a rotated runtime secret) must be able to change it without re-importing.
+  const apiKey = (process.env.RESEND_API_KEY ?? "").trim();
   if (!apiKey) {
     if (process.env.NODE_ENV !== "production") {
-      console.info(`[email] RESEND_API_KEY is not set — skipped "${templateName}" to ${recipient}`);
+      console.info(`[email] RESEND_API_KEY is not set — skipped "${templateName}"`);
     }
     return { sent: false, reason: "not_configured" };
   }
 
   const templateData = options.templateData ?? {};
-  const element = React.createElement(template.component, templateData);
-  const html = await render(element);
-  const text = await render(element, { plainText: true });
-  const subject =
-    typeof template.subject === "function" ? template.subject(templateData) : template.subject;
+  let html = "";
+  let text = "";
+  let subject: unknown = "";
+  try {
+    const element = React.createElement(template.component, templateData);
+    html = await render(element);
+    text = await render(element, { plainText: true });
+    subject =
+      typeof template.subject === "function" ? template.subject(templateData) : template.subject;
+  } catch {
+    // Bad template data / a broken template is our input problem, not a provider outage.
+    logFailure(templateName, "invalid_input");
+    return { sent: false, reason: "invalid_input" };
+  }
 
-  const message = {
+  // Validate the rendered message before any network call.
+  if (!nonEmpty(subject) || !nonEmpty(html)) {
+    logFailure(templateName, "invalid_input");
+    return { sent: false, reason: "invalid_input" };
+  }
+
+  const replyTo = nonEmpty(options.replyTo) ? options.replyTo.trim() : undefined;
+  const idempotencyKey = nonEmpty(options.idempotencyKey)
+    ? options.idempotencyKey.trim()
+    : undefined;
+
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${apiKey}`,
+    "Content-Type": "application/json",
+  };
+  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+
+  const payload: Record<string, string> = {
     from: FROM,
     to: recipient,
     subject,
     html,
     text,
-    reply_to: options.replyTo,
-    idempotencyKey: options.idempotencyKey || crypto.randomUUID(),
   };
+  if (replyTo) payload.reply_to = replyTo;
 
-  // TODO(email): deliver `message` through the provider, e.g.
-  //   const res = await fetch("https://api.resend.com/emails", {
-  //     method: "POST",
-  //     headers: {
-  //       Authorization: `Bearer ${apiKey}`,
-  //       "Content-Type": "application/json",
-  //       "Idempotency-Key": message.idempotencyKey,
-  //     },
-  //     body: JSON.stringify({
-  //       from: message.from,
-  //       to: message.to,
-  //       subject: message.subject,
-  //       html: message.html,
-  //       text: message.text,
-  //       reply_to: message.reply_to,
-  //     }),
-  //   });
-  // Map a provider suppression response to { sent: false, reason: "recipient_suppressed" }
-  // and rethrow anything else so the caller decides. Until delivery is wired up
-  // the send is skipped so booking flows keep working.
-  console.warn(
-    `[email] delivery is not implemented yet — skipped "${templateName}" to ${message.to}`,
-  );
-  return { sent: false, reason: "not_configured" };
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, EMAIL_SEND_TIMEOUT_MS);
+
+  let response: Response;
+  try {
+    response = await fetch(RESEND_ENDPOINT, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+  } catch {
+    // Never log the raw error: it can carry request details, and never throw to callers.
+    const reason: SendTemplateEmailFailureReason = timedOut ? "timeout" : "provider_error";
+    logFailure(templateName, reason);
+    return { sent: false, reason };
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (response.ok) return { sent: true };
+
+  // Response bodies are deliberately not read: only the status decides the fixed reason.
+  const status = typeof response.status === "number" ? response.status : undefined;
+  const reason: SendTemplateEmailFailureReason =
+    status !== undefined && status >= 400 && status < 500 ? "bad_request" : "provider_error";
+  logFailure(templateName, reason, status);
+  return { sent: false, reason };
 }
