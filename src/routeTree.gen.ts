@@ -53,6 +53,7 @@ import { Route as ApiPublicHealthRouteImport } from './routes/api/public/health'
 import { Route as ApiPublicRazorpayWebhookRouteImport } from './routes/api/public/razorpay-webhook'
 import { Route as ApiPublicBookingsIndexRouteImport } from './routes/api/public/bookings/index'
 import { Route as ApiPublicCronPaymentsRouteImport } from './routes/api/public/cron/payments'
+import { Route as ApiPublicCronRemindersRouteImport } from './routes/api/public/cron/reminders'
 import { Route as ApiPublicNotificationsIndexRouteImport } from './routes/api/public/notifications/index'
 import { Route as ApiPublicPaymentsOrderRouteImport } from './routes/api/public/payments/order'
 import { Route as ApiPublicPaymentsVerifyRouteImport } from './routes/api/public/payments/verify'
@@ -294,6 +295,11 @@ const ApiPublicCronPaymentsRoute = ApiPublicCronPaymentsRouteImport.update({
   path: '/api/public/cron/payments',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicCronRemindersRoute = ApiPublicCronRemindersRouteImport.update({
+  id: '/api/public/cron/reminders',
+  path: '/api/public/cron/reminders',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicNotificationsIndexRoute =
   ApiPublicNotificationsIndexRouteImport.update({
     id: '/api/public/notifications/',
@@ -376,6 +382,7 @@ export interface FileRoutesByFullPath {
   '/api/public/razorpay-webhook': typeof ApiPublicRazorpayWebhookRoute
   '/admin/': typeof AuthenticatedAdminIndexRoute
   '/api/public/cron/payments': typeof ApiPublicCronPaymentsRoute
+  '/api/public/cron/reminders': typeof ApiPublicCronRemindersRoute
   '/api/public/payments/order': typeof ApiPublicPaymentsOrderRoute
   '/api/public/payments/verify': typeof ApiPublicPaymentsVerifyRoute
   '/api/public/bookings/': typeof ApiPublicBookingsIndexRoute
@@ -427,6 +434,7 @@ export interface FileRoutesByTo {
   '/api/public/razorpay-webhook': typeof ApiPublicRazorpayWebhookRoute
   '/admin': typeof AuthenticatedAdminIndexRoute
   '/api/public/cron/payments': typeof ApiPublicCronPaymentsRoute
+  '/api/public/cron/reminders': typeof ApiPublicCronRemindersRoute
   '/api/public/payments/order': typeof ApiPublicPaymentsOrderRoute
   '/api/public/payments/verify': typeof ApiPublicPaymentsVerifyRoute
   '/api/public/bookings': typeof ApiPublicBookingsIndexRoute
@@ -481,6 +489,7 @@ export interface FileRoutesById {
   '/api/public/razorpay-webhook': typeof ApiPublicRazorpayWebhookRoute
   '/_authenticated/admin/': typeof AuthenticatedAdminIndexRoute
   '/api/public/cron/payments': typeof ApiPublicCronPaymentsRoute
+  '/api/public/cron/reminders': typeof ApiPublicCronRemindersRoute
   '/api/public/payments/order': typeof ApiPublicPaymentsOrderRoute
   '/api/public/payments/verify': typeof ApiPublicPaymentsVerifyRoute
   '/api/public/bookings/': typeof ApiPublicBookingsIndexRoute
@@ -535,6 +544,7 @@ export interface FileRouteTypes {
     | '/api/public/razorpay-webhook'
     | '/admin/'
     | '/api/public/cron/payments'
+    | '/api/public/cron/reminders'
     | '/api/public/payments/order'
     | '/api/public/payments/verify'
     | '/api/public/bookings/'
@@ -586,6 +596,7 @@ export interface FileRouteTypes {
     | '/api/public/razorpay-webhook'
     | '/admin'
     | '/api/public/cron/payments'
+    | '/api/public/cron/reminders'
     | '/api/public/payments/order'
     | '/api/public/payments/verify'
     | '/api/public/bookings'
@@ -639,6 +650,7 @@ export interface FileRouteTypes {
     | '/api/public/razorpay-webhook'
     | '/_authenticated/admin/'
     | '/api/public/cron/payments'
+    | '/api/public/cron/reminders'
     | '/api/public/payments/order'
     | '/api/public/payments/verify'
     | '/api/public/bookings/'
@@ -661,6 +673,7 @@ export interface RootRouteChildren {
   ApiPublicHealthRoute: typeof ApiPublicHealthRoute
   ApiPublicRazorpayWebhookRoute: typeof ApiPublicRazorpayWebhookRoute
   ApiPublicCronPaymentsRoute: typeof ApiPublicCronPaymentsRoute
+  ApiPublicCronRemindersRoute: typeof ApiPublicCronRemindersRoute
   ApiPublicPaymentsOrderRoute: typeof ApiPublicPaymentsOrderRoute
   ApiPublicPaymentsVerifyRoute: typeof ApiPublicPaymentsVerifyRoute
   ApiPublicBookingsIndexRoute: typeof ApiPublicBookingsIndexRoute
@@ -981,6 +994,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicCronPaymentsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/cron/reminders': {
+      id: '/api/public/cron/reminders'
+      path: '/api/public/cron/reminders'
+      fullPath: '/api/public/cron/reminders'
+      preLoaderRoute: typeof ApiPublicCronRemindersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/notifications/': {
       id: '/api/public/notifications/'
       path: '/api/public/notifications'
@@ -1139,6 +1159,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHealthRoute: ApiPublicHealthRoute,
   ApiPublicRazorpayWebhookRoute: ApiPublicRazorpayWebhookRoute,
   ApiPublicCronPaymentsRoute: ApiPublicCronPaymentsRoute,
+  ApiPublicCronRemindersRoute: ApiPublicCronRemindersRoute,
   ApiPublicPaymentsOrderRoute: ApiPublicPaymentsOrderRoute,
   ApiPublicPaymentsVerifyRoute: ApiPublicPaymentsVerifyRoute,
   ApiPublicBookingsIndexRoute: ApiPublicBookingsIndexRoute,
@@ -1152,3 +1173,13 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { startInstance } from './start.ts'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+    config: Awaited<ReturnType<typeof startInstance.getOptions>>
+  }
+}
