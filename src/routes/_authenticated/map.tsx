@@ -77,6 +77,9 @@ const AREA_PILL_DEBOUNCE_MS = 400;
 /** Minimum breathing room above/below a card scrolled into view on the desktop list. */
 const LIST_SCROLL_INSET = 20;
 
+/** Header/card resize → re-fit debounce on the mobile map. */
+const FIT_PADDING_DEBOUNCE_MS = 150;
+
 const SORT_TABS: { mode: MapSortMode; label: string }[] = [
   { mode: "best", label: "Best match" },
   { mode: "price", label: "Cheapest" },
@@ -146,6 +149,11 @@ function MapPage() {
   const searchStartedAtRef = useRef(0);
   const pannedSinceSearchRef = useRef(false);
   const lastFittedWindowRef = useRef<string | null>(null);
+  const headerCardRef = useRef<HTMLDivElement | null>(null);
+  const mapPaneRef = useRef<HTMLDivElement | null>(null);
+  // Measured fit padding for the mobile forced-dark shell (null on desktop / before the
+  // first measurement; SlotMap falls back to its defaults and defers mobile fits).
+  const [fitPadding, setFitPadding] = useState<{ top: number; bottom: number } | null>(null);
   const suppressRateResetRef = useRef(false);
   const [vehicle, setVehicle] = useState<"all" | "car" | "bike" | "both">("all");
   const [rate, setRate] = useState<"hourly" | "daily" | "monthly">("hourly");
@@ -473,11 +481,12 @@ function MapPage() {
     if (Date.now() >= searchStartedAtRef.current) pannedSinceSearchRef.current = true;
   }, []);
 
-  // Fit exactly once per window search, after its results land. A refetch keeps the same
-  // key and therefore never refits; a pan during the fetch withholds the fit entirely.
+  // Fit once per window search, after its results land. The key includes the view so a
+  // search started in List view re-frames the pins when the map becomes visible again; a
+  // refetch keeps the same key and a pan during the fetch still withholds the fit.
   useEffect(() => {
     if (!win || !search.isSuccess) return;
-    const key = `${win.startTime}|${win.duration}|${win.rateType}|${win.lat}|${win.lng}`;
+    const key = `${win.startTime}|${win.duration}|${win.rateType}|${win.lat}|${win.lng}|${view}`;
     if (lastFittedWindowRef.current === key) return;
     lastFittedWindowRef.current = key;
     if (pannedSinceSearchRef.current) return;
@@ -493,7 +502,78 @@ function MapPage() {
       anchor: { lat: win.lat, lng: win.lng },
       points: nearest.map(({ lat, lng }) => ({ lat, lng })),
     });
-  }, [win, search.isSuccess, search.data, slots, results]);
+  }, [win, search.isSuccess, search.data, slots, results, view]);
+
+  /**
+   * Measure the mobile fit padding from the real DOM: the floating header card's bottom
+   * relative to the map pane, and BottomTabs' height. Re-measure (150ms debounce) when the
+   * card, map pane or BottomTabs resize, on orientation/resize, and when the view changes.
+   * Desktop sets null (SlotMap keeps its 80/80 fallback). While the bottom sheet is open
+   * measurements are skipped so selecting a pin never moves the camera behind the sheet;
+   * the effect re-runs on close and re-measures.
+   */
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mobileQuery = window.matchMedia("(max-width: 1023.98px)");
+
+    const measure = () => {
+      if (!mobileQuery.matches) {
+        setFitPadding(null);
+        return;
+      }
+      if (view !== "map" || selectedSlotId) return;
+      const header = headerCardRef.current;
+      const pane = mapPaneRef.current;
+      if (!header || !pane) return;
+      const headerRect = header.getBoundingClientRect();
+      const paneRect = pane.getBoundingClientRect();
+      if (paneRect.height <= 0) return;
+      const tabs = document.querySelector<HTMLElement>('nav[aria-label="Main"]');
+      const tabsHeight = tabs ? tabs.getBoundingClientRect().height : 0;
+      const next = {
+        top: Math.max(80, Math.ceil(headerRect.bottom - paneRect.top + 16)),
+        bottom: Math.max(96, Math.ceil(tabsHeight + 16)),
+      };
+      setFitPadding((prev) =>
+        prev && prev.top === next.top && prev.bottom === next.bottom ? prev : next,
+      );
+    };
+
+    let timer: number | undefined;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(measure, FIT_PADDING_DEBOUNCE_MS);
+    };
+
+    // Let the layout settle (e.g. map pane just unhidden after a List→Map switch) first.
+    const frame = requestAnimationFrame(() => measure());
+    const observers: ResizeObserver[] = [];
+    const observe = (element: Element | null) => {
+      if (!element || typeof ResizeObserver === "undefined") return;
+      const observer = new ResizeObserver(schedule);
+      observer.observe(element);
+      observers.push(observer);
+    };
+    observe(headerCardRef.current);
+    observe(mapPaneRef.current);
+    observe(document.querySelector<HTMLElement>('nav[aria-label="Main"]'));
+    window.addEventListener("resize", schedule);
+    window.addEventListener("orientationchange", schedule);
+    const onMediaChange = () => {
+      if (!mobileQuery.matches) setFitPadding(null);
+      else schedule();
+    };
+    mobileQuery.addEventListener("change", onMediaChange);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+      for (const observer of observers) observer.disconnect();
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("orientationchange", schedule);
+      mobileQuery.removeEventListener("change", onMediaChange);
+    };
+  }, [view, selectedSlotId]);
 
   // Desktop pins drive the side list; the card refs are only registered there because the
   // list column exists at lg. On mobile the sheet is the only surface.
@@ -507,6 +587,8 @@ function MapPage() {
    */
   const selectSlot = useCallback(
     (id: string) => {
+      // Never leave the filter panel covering the open sheet (the header card sits above it).
+      setShowFilters(false);
       setSelectedSlotId(id);
       if (typeof window === "undefined" || !window.matchMedia("(min-width: 64rem)").matches) {
         return;
@@ -632,7 +714,11 @@ function MapPage() {
         ? "Open"
         : null;
 
-  /** One button, rendered in the mobile header stack and on the desktop map canvas. */
+  /**
+   * One button, rendered on the map canvas: bottom-centre above BottomTabs on mobile
+   * (hidden while the sheet is open) and top-left below the destination field on desktop.
+   * Exactly one copy is visible per viewport.
+   */
   const areaPill = (
     <button
       onClick={searchThisArea}
@@ -665,6 +751,7 @@ function MapPage() {
         (`When? Arrive`, `Length`, `Search`, `Filter`, `List`, `My location`, …) exists once.
       */}
       <div
+        ref={headerCardRef}
         className={`${
           view === "map"
             ? "absolute inset-x-3 top-[5rem] z-30 lg:static lg:inset-auto lg:z-auto"
@@ -747,8 +834,8 @@ function MapPage() {
                 submitWindow();
               }}
             >
-              <label className="min-w-[7.5rem] flex-1 lg:w-64 lg:flex-none">
-                <span className="mb-0.5 block text-[9px] font-semibold uppercase leading-none text-muted-foreground lg:text-[10px]">
+              <label className="w-full lg:w-64 lg:flex-none">
+                <span className="mb-0.5 block whitespace-nowrap text-[9px] font-semibold uppercase leading-none text-muted-foreground lg:text-[10px]">
                   When? Arrive
                 </span>
                 <input
@@ -758,8 +845,8 @@ function MapPage() {
                   className="min-h-11 w-full min-w-0 rounded-xl border border-border/70 bg-muted px-2.5 text-foreground"
                 />
               </label>
-              <label className="w-[4.25rem] shrink-0 lg:w-24">
-                <span className="mb-0.5 block text-[9px] font-semibold uppercase leading-none text-muted-foreground lg:text-[10px]">
+              <label className="w-24 shrink-0">
+                <span className="mb-0.5 block whitespace-nowrap text-[9px] font-semibold uppercase leading-none text-muted-foreground lg:text-[10px]">
                   Length ({UNIT_LABEL[rate]})
                 </span>
                 <input
@@ -831,7 +918,11 @@ function MapPage() {
               </button>
             </div>
             <button
-              onClick={() => setShowFilters(!showFilters)}
+              onClick={() => {
+                // Opening the panel while a sheet is open would cover it: dismiss the sheet.
+                if (!showFilters) setSelectedSlotId(null);
+                setShowFilters(!showFilters);
+              }}
               aria-expanded={showFilters}
               className={`flex min-h-11 items-center gap-1 rounded-full px-3.5 text-xs font-semibold ${showFilters ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}
             >
@@ -870,8 +961,6 @@ function MapPage() {
             )}
           </div>
         </div>
-
-        {showAreaPill && <div className="mt-2.5 flex justify-center lg:hidden">{areaPill}</div>}
 
         {showFilters && (
           <div
@@ -1008,6 +1097,7 @@ function MapPage() {
           stacking context below the header and bottom tabs.
         */}
         <div
+          ref={mapPaneRef}
           className={`${
             view === "map"
               ? "absolute inset-0 lg:relative lg:inset-auto lg:block"
@@ -1027,10 +1117,18 @@ function MapPage() {
             </Suspense>
           )}
           <ClientOnly
-            fallback={<div className="p-6 text-sm text-muted-foreground">Loading map…</div>}
+            fallback={
+              <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
+                Loading map…
+              </div>
+            }
           >
             <Suspense
-              fallback={<div className="p-6 text-sm text-muted-foreground">Loading map…</div>}
+              fallback={
+                <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
+                  Loading map…
+                </div>
+              }
             >
               <SlotMap
                 slots={sorted}
@@ -1044,6 +1142,7 @@ function MapPage() {
                     : null
                 }
                 fitRequest={fitRequest}
+                fitPadding={fitPadding}
                 onUserGesture={handleUserGesture}
                 onShowList={() => setView("list")}
                 onSelect={openSlot}
@@ -1056,8 +1155,13 @@ function MapPage() {
             </Suspense>
           </ClientOnly>
 
-          {/* Desktop: the pill belongs on the map canvas (top-left, clear of the
-              destination field), not centered in the header band. */}
+          {/* One visible pill per viewport: mobile bottom-centre above BottomTabs (hidden
+              while the bottom sheet is open); desktop top-left below the destination field. */}
+          {showAreaPill && !selectedSlot && (
+            <div className="absolute bottom-24 left-1/2 z-20 -translate-x-1/2 lg:hidden">
+              {areaPill}
+            </div>
+          )}
           {showAreaPill && (
             <div className="absolute left-4 top-20 z-20 hidden lg:block">{areaPill}</div>
           )}

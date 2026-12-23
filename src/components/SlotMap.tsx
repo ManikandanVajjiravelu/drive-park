@@ -29,20 +29,52 @@ const PROGRAMMATIC_MOVE_MS = 600;
  * document, which is wrong when the page forces dark with a scoped `.dark` wrapper (the
  * /map shell). Read the same token names from the nearest `.dark` ancestor instead; when
  * there is none (/park in light mode), the caller falls back to the root palette.
+ *
+ * On the scoped /map shell two tokens are overridden so pins stay readable in forced
+ * dark: `outside` uses the dark muted surface (not the light muted-foreground, which
+ * would be light grey with cream text) and `ink` uses the dark accent ink for the EV bolt
+ * and pin outline. /park and app-dark (`.dark` on <html>) keep the original mapping.
  */
-function paletteFromElement(element: Element | null): PinPalette | null {
+function paletteFromElement(element: Element | null, scopedShell: boolean): PinPalette | null {
   if (!element) return null;
   const read = (name: string, fallback: string) =>
     getComputedStyle(element).getPropertyValue(name).trim() || fallback;
   return {
     available: read("--success", "CanvasText"),
     taken: read("--destructive", "CanvasText"),
-    outside: read("--muted-foreground", "GrayText"),
+    outside: read(scopedShell ? "--muted" : "--muted-foreground", "GrayText"),
     selected: read("--primary", "Highlight"),
     ev: read("--accent", "Highlight"),
-    ink: read("--foreground", "CanvasText"),
+    ink: read(scopedShell ? "--accent-foreground" : "--foreground", "CanvasText"),
     text: read("--success-foreground", "Canvas"),
   };
+}
+
+/** Fit padding floors on the mobile forced-dark shell. */
+export const MIN_FIT_TOP = 80;
+export const MIN_FIT_BOTTOM = 96;
+/** Keep at least this much map visible between the header card and BottomTabs. */
+export const MIN_VISIBLE_MAP_PX = 140;
+
+/**
+ * Keep a measured fit padding valid: never below the mobile floors (80 top / 96 bottom,
+ * which clears the BottomTabs fallback) and never leaving less than MIN_VISIBLE_MAP_PX of
+ * map between the header card and the tabs. When space is short the top padding is
+ * reduced first; a non-positive map height leaves the values unchanged.
+ */
+export function clampFitPadding(
+  padding: { top: number; bottom: number },
+  mapHeight: number,
+): { top: number; bottom: number } {
+  const finite = (value: number, fallback: number) => (Number.isFinite(value) ? value : fallback);
+  const top = Math.max(MIN_FIT_TOP, finite(padding.top, MIN_FIT_TOP));
+  const bottom = Math.max(MIN_FIT_BOTTOM, finite(padding.bottom, MIN_FIT_BOTTOM));
+  if (!Number.isFinite(mapHeight) || mapHeight <= 0) return { top, bottom };
+  const maxSum = Math.max(MIN_FIT_TOP + MIN_FIT_BOTTOM, mapHeight - MIN_VISIBLE_MAP_PX);
+  if (top + bottom <= maxSum) return { top, bottom };
+  const clampedTop = Math.max(MIN_FIT_TOP, Math.min(top, maxSum - bottom));
+  const clampedBottom = Math.max(MIN_FIT_BOTTOM, Math.min(bottom, maxSum - clampedTop));
+  return { top: clampedTop, bottom: clampedBottom };
 }
 
 export type MapViewport = { lat: number; lng: number };
@@ -60,6 +92,7 @@ export default function SlotMap({
   destination,
   here,
   fitRequest,
+  fitPadding,
   onUserGesture,
   rate = "hourly",
   onShowList,
@@ -80,6 +113,12 @@ export default function SlotMap({
   here?: { lat: number; lng: number; accuracyMeters: number } | null;
   /** One fit per window search; the caller decides whether it is still welcome. */
   fitRequest?: MapFitRequest | null;
+  /**
+   * Measured fit padding for the mobile scoped-dark shell, provided by map.tsx. When
+   * present it is clamped with `clampFitPadding`; when omitted (/park) or null (desktop /
+   * before the first measurement) the original fallback applies.
+   */
+  fitPadding?: { top: number; bottom: number } | null;
   /** A real user drag or zoom, as opposed to one of our own camera moves. */
   onUserGesture?: () => void;
   /** Rate type whose listed price is shown on each pin. */
@@ -106,7 +145,7 @@ export default function SlotMap({
   const destMarkerRef = useRef<google.maps.Marker | null>(null);
   const hereMarkerRef = useRef<google.maps.Marker | null>(null);
   const hereCircleRef = useRef<google.maps.Circle | null>(null);
-  const lastFitIdRef = useRef<string | null>(null);
+  const lastFitKeyRef = useRef<string | null>(null);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState<null | "load" | "auth">(null);
   const [attempt, setAttempt] = useState(0);
@@ -139,9 +178,12 @@ export default function SlotMap({
   // `.dark` wrapper such as the forced-dark /map shell. next-themes only sees the former.
   const isDark = resolvedTheme === "dark" || scopedDark;
   const darkScope = mapEl.current?.closest(".dark") ?? null;
+  // Only the page-scoped `.dark` wrapper (the /map shell) gets the contrast override;
+  // <html class="dark"> (/park or app dark) keeps the original palette mapping.
+  const scopedShell = Boolean(darkScope && darkScope !== document.documentElement);
   // One computed-style pass per render, not one per pin. The marker effect depends on
   // isDark, so a Day/Night switch (or the scoped wrapper) rebuilds pins with fresh tokens.
-  const palette = paletteFromElement(darkScope) ?? pinPalette();
+  const palette = paletteFromElement(darkScope, scopedShell) ?? pinPalette();
 
   useEffect(() => {
     setScopedDark(Boolean(mapEl.current?.closest(".dark")));
@@ -235,7 +277,7 @@ export default function SlotMap({
 
   function retry() {
     resetGoogleMapsLoader();
-    lastFitIdRef.current = null;
+    lastFitKeyRef.current = null;
     setLoadError(null);
     setAttempt((n) => n + 1);
   }
@@ -319,13 +361,30 @@ export default function SlotMap({
     });
   }, [here?.lat, here?.lng, here?.accuracyMeters, ready, isDark]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // One fit per window search. map.tsx only issues a new id for a new window (or an
-  // explicit re-anchor); refetches keep the same id, and a pan during the fetch withholds it.
+  // One fit per window search (and again when the measured fit padding changes): map.tsx
+  // issues a new fitRequest id for a new window/re-anchor and includes the view, while a
+  // refetch keeps the same id and a pan during the fetch withholds the fit.
   useEffect(() => {
-    if (!ready || !fitRequest || lastFitIdRef.current === fitRequest.id) return;
+    if (!ready || !fitRequest || !mapRef.current || !mapEl.current) return;
     const g = (window as unknown as { google?: typeof google }).google;
-    if (!g?.maps || !mapRef.current) return;
-    lastFitIdRef.current = fitRequest.id;
+    if (!g?.maps) return;
+
+    // On the mobile forced-dark shell the padding is measured from the real DOM by
+    // map.tsx. Until the first measurement arrives, defer the fit (so the camera never
+    // moves twice); desktop and /park use the original fallback values untouched.
+    const darkScope = mapEl.current.closest(".dark");
+    const mobileScopedShell =
+      Boolean(darkScope && darkScope !== document.documentElement) &&
+      window.matchMedia("(max-width: 1023.98px)").matches;
+    if (fitPadding === null && mobileScopedShell) return;
+
+    const rawPadding = fitPadding ?? { top: mobileScopedShell ? 280 : 80, bottom: 80 };
+    const mapHeight = mapEl.current.getBoundingClientRect().height;
+    const padding = fitPadding ? clampFitPadding(fitPadding, mapHeight) : rawPadding;
+    const fitKey = `${fitRequest.id}|${padding.top}|${padding.bottom}`;
+    if (lastFitKeyRef.current === fitKey) return;
+    lastFitKeyRef.current = fitKey;
+
     markProgrammaticMove();
     if (fitRequest.points.length === 0) {
       mapRef.current.setCenter(fitRequest.anchor);
@@ -335,16 +394,13 @@ export default function SlotMap({
     const bounds = new g.maps.LatLngBounds();
     bounds.extend(fitRequest.anchor);
     for (const point of fitRequest.points) bounds.extend(point);
-    // On the mobile /map shell the result pins must stay below the floating search card.
-    // Only the page-scoped `.dark` wrapper counts (not <html class="dark"> or /park);
-    // desktop and /park keep the original 80px top padding.
-    const darkScope = mapEl.current?.closest(".dark") ?? null;
-    const mobileScopedShell =
-      Boolean(darkScope && darkScope !== document.documentElement) &&
-      window.matchMedia("(max-width: 1023.98px)").matches;
-    const topPadding = mobileScopedShell ? 280 : 80;
-    mapRef.current.fitBounds(bounds, { top: topPadding, right: 32, bottom: 80, left: 32 });
-  }, [fitRequest, ready]);
+    mapRef.current.fitBounds(bounds, {
+      top: padding.top,
+      right: 32,
+      bottom: padding.bottom,
+      left: 32,
+    });
+  }, [fitRequest, ready, fitPadding]);
 
   /**
    * Google Maps only measures its container when told to, so a container that changes size
