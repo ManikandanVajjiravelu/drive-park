@@ -9,11 +9,12 @@ import {
   pinStatus,
   pricePinIcon,
   resetGoogleMapsLoader,
+  SELECTED_PIN_HEIGHT,
   type PinPalette,
   type RateKind,
 } from "@/lib/google-maps";
 import { useTheme } from "next-themes";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, LocateFixed, Minus, Plus } from "lucide-react";
 import {
   applyPlaceAutocompleteTheme,
   attachPlaceAutocomplete,
@@ -85,6 +86,126 @@ export type MapFitRequest = {
   points: LatLng[];
 };
 
+/* ------------------------------------------------- selected pin label + controls */
+
+/** Longest selected-pin name (in code points) before it is truncated with an ellipsis. */
+export const PIN_NAME_MAX_CHARS = 20;
+
+/** Static top offset (px) for the map-error copy before fitPadding is measured (A2 card ≈ 366 + 16). */
+const ERROR_TOP_FALLBACK = 384;
+/** The bottom sheet's stable selector; used only to measure its height for sheet-aware pan. */
+const SHEET_SELECTOR = '[role="region"][aria-label^="Selected space:"]';
+/** Fallback card bottom (px) for the sheet-aware pan when fitPadding is not measured yet. */
+const FALLBACK_HEADER_BOTTOM = 366;
+/** Shared styling for the mobile right-edge map controls. */
+const MAP_CONTROL_BUTTON =
+  "grid h-11 w-11 place-items-center rounded-full bg-card/95 text-foreground shadow-lg ring-1 ring-border/60 backdrop-blur transition active:scale-95";
+
+export type PinLabelInput = {
+  /** The price text already shown on the pin, e.g. "₹50" or "₹100". */
+  priceText: string;
+  name: string;
+  rate: RateKind;
+  /** True when priceText is a window total (not the listed rate for the active rate). */
+  isWindowTotal: boolean;
+};
+
+/**
+ * The selected pin's two-line label: price on top, "<unit> · <name>" below. No window →
+ * "/hr", "/day" or "/mo" for the active rate; a window result is a total, so it reads
+ * "total · <name>" (never a misleading "/hr"). Names longer than PIN_NAME_MAX_CHARS are
+ * truncated on code points with an ellipsis so the label fits the SVG bubble.
+ */
+export function formatPinLabel({ priceText, name, rate, isWindowTotal }: PinLabelInput): {
+  price: string;
+  sub: string;
+} {
+  const unit = rate === "hourly" ? "/hr" : rate === "daily" ? "/day" : "/mo";
+  const kind = isWindowTotal ? "total" : unit;
+  const chars = Array.from(name.trim());
+  const shortName =
+    chars.length > PIN_NAME_MAX_CHARS
+      ? `${chars
+          .slice(0, PIN_NAME_MAX_CHARS - 1)
+          .join("")
+          .trimEnd()}…`
+      : chars.join("");
+  return { price: priceText, sub: shortName ? `${kind} · ${shortName}` : kind };
+}
+
+export type SelectedPinPanInput = {
+  /** Pin anchor screen Y, relative to the map pane. */
+  pinY: number;
+  mapHeight: number;
+  /** Top of the open sheet in map-pane coordinates (mapHeight when no sheet). */
+  sheetTop: number;
+  /** Bottom of the floating header card in map-pane coordinates. */
+  headerBottom: number;
+  /** Height of the selected pin's bubble above its anchor. */
+  pinHeight: number;
+  margin?: number;
+};
+
+/**
+ * Vertical screen delta for `map.panBy(0, delta)` so the selected pin (bubble + anchor)
+ * sits in the comfortable band between the header card and an open bottom sheet:
+ *   [headerBottom + margin + pinHeight, sheetTop - margin]
+ * Returns 0 when the pin is already inside that band, the band midpoint when it is
+ * outside, and — when there is not enough room for the full bubble (short/landscape) — a
+ * best-effort target with the anchor above the sheet (or 0 when nothing sensible fits).
+ */
+export function selectedPinPanDelta({
+  pinY,
+  mapHeight,
+  sheetTop,
+  headerBottom,
+  pinHeight,
+  margin = 8,
+}: SelectedPinPanInput): number {
+  if (
+    !Number.isFinite(mapHeight) ||
+    mapHeight <= 0 ||
+    !Number.isFinite(pinY) ||
+    !Number.isFinite(sheetTop) ||
+    !Number.isFinite(headerBottom)
+  ) {
+    return 0;
+  }
+  const minY = headerBottom + margin + pinHeight;
+  const maxY = sheetTop - margin;
+  if (minY <= maxY) {
+    if (pinY >= minY && pinY <= maxY) return 0;
+    return pinY - (minY + maxY) / 2;
+  }
+  // Infeasible band: at least keep the anchor above the sheet; no-op if it already is, or
+  // if the sheet starts above the card (nothing sensible to aim for).
+  if (pinY <= maxY) return 0;
+  const target = maxY;
+  if (target < headerBottom + margin) return 0;
+  return pinY - target;
+}
+
+/** True only for the page-scoped forced-dark /map shell (never <html class="dark"> or /park). */
+function isScopedShell(element: Element | null): boolean {
+  const scope = element?.closest(".dark") ?? null;
+  return Boolean(scope && scope !== document.documentElement);
+}
+
+/** Pin anchor screen Y relative to the map pane, from the current projection. */
+function pinScreenY(
+  map: google.maps.Map,
+  position: google.maps.LatLng,
+  mapHeight: number,
+): number | null {
+  const projection = map.getProjection();
+  const center = map.getCenter();
+  if (!projection || !center) return null;
+  const centerWorld = projection.fromLatLngToPoint(center);
+  const pinWorld = projection.fromLatLngToPoint(position);
+  if (!centerWorld || !pinWorld) return null;
+  return pinWorld.y - centerWorld.y + mapHeight / 2;
+}
+
 export default function SlotMap({
   slots,
   center,
@@ -101,6 +222,7 @@ export default function SlotMap({
   onViewportChange,
   onPinClick,
   onMapClick,
+  onLocate,
 }: {
   slots: Slot[];
   center: [number, number];
@@ -136,6 +258,11 @@ export default function SlotMap({
   onPinClick?: (id: string) => void;
   /** A tap on empty map: the caller uses it to dismiss the selected-space sheet. */
   onMapClick?: () => void;
+  /**
+   * Mobile right-edge controls (locate, zoom in/out) only render when this is provided;
+   * map.tsx passes it on /map and owns the locate behaviour. /park omits it.
+   */
+  onLocate?: () => void;
 }) {
   const mapEl = useRef<HTMLDivElement>(null);
   const placeEl = useRef<HTMLDivElement>(null);
@@ -469,12 +596,24 @@ export default function SlotMap({
       const unavailable = known ? w!.available === false : !outside && isFull;
       const status = pinStatus({ available: !unavailable, outside });
       const isEv = s.slot_type === "ev";
-      const pin = pricePinIcon(status, priceText, palette, { selected: isSelected, ev: isEv });
+      // The two-line selected label is a /map-only treatment: scopedShell is false for
+      // /park (and app-dark <html>), which keeps the original selected ring + 46px scale.
+      const selectedLabel =
+        isSelected && scopedShell
+          ? formatPinLabel({ priceText, name: s.name, rate, isWindowTotal: known })
+          : null;
+      const pin = pricePinIcon(status, selectedLabel?.price ?? priceText, palette, {
+        selected: isSelected,
+        ev: isEv,
+        subLabel: selectedLabel?.sub,
+      });
+      const scaledHeight = selectedLabel ? pin.height : isSelected ? 46 : 38;
       const icon = {
         url: pin.url,
-        // The selected pin is drawn slightly larger so the card/pin link is visible.
-        scaledSize: new g.maps.Size(pin.width, isSelected ? 46 : 38),
-        anchor: new g.maps.Point(pin.width / 2, isSelected ? 44 : 36),
+        // Selected pins draw above the rest: the legacy ring is scaled to 46px; the /map
+        // two-line bubble keeps its own 58px canvas so the price + name stay readable.
+        scaledSize: new g.maps.Size(pin.width, scaledHeight),
+        anchor: new g.maps.Point(pin.width / 2, scaledHeight - 2),
       };
       const evSuffix = isEv ? " · EV charging" : "";
       const title = known
@@ -511,59 +650,152 @@ export default function SlotMap({
         existing.delete(id);
       }
     });
-  }, [slots, ready, isDark, rate, windowPrices, selectedId]);
+  }, [slots, ready, isDark, rate, windowPrices, selectedId, scopedShell]);
 
-  // Focusing a card must not move the map unless its pin is actually off-screen.
+  /**
+   * Selecting a pin must keep it visible. On the mobile /map shell the open bottom sheet
+   * covers the lower map, so pan just enough to put the selected pin (bubble + anchor) in
+   * the band between the header card and the sheet; already-comfortable pins don't move.
+   * Desktop, /park, or any failed measurement keep the original off-screen-only panTo.
+   */
   useEffect(() => {
-    if (!ready || !mapRef.current || !selectedId) return;
+    if (!ready || !mapRef.current || !selectedId || !mapEl.current) return;
+    const map = mapRef.current;
     const position = markersRef.current.get(selectedId)?.getPosition();
     if (!position) return;
-    const bounds = mapRef.current.getBounds();
+
+    if (isScopedShell(mapEl.current) && window.matchMedia("(max-width: 1023.98px)").matches) {
+      const sheet = document.querySelector<HTMLElement>(SHEET_SELECTOR);
+      const mapRect = mapEl.current.getBoundingClientRect();
+      if (sheet && mapRect.height > 0 && sheet.offsetHeight > 0) {
+        // offsetHeight (not rect.top) avoids the slide-in transform while the sheet animates.
+        const pinY = pinScreenY(map, position, mapRect.height);
+        if (pinY != null) {
+          const delta = selectedPinPanDelta({
+            pinY,
+            mapHeight: mapRect.height,
+            sheetTop: mapRect.height - sheet.offsetHeight,
+            headerBottom: fitPadding ? Math.max(0, fitPadding.top - 16) : FALLBACK_HEADER_BOTTOM,
+            pinHeight: SELECTED_PIN_HEIGHT,
+          });
+          if (Math.abs(delta) >= 1) {
+            markProgrammaticMove();
+            map.panBy(0, Math.round(delta));
+          }
+          return;
+        }
+      }
+    }
+
+    // Existing behaviour: only recentre when the pin is actually off-screen.
+    const bounds = map.getBounds();
     if (bounds && !bounds.contains(position)) {
       markProgrammaticMove();
-      mapRef.current.panTo(position);
+      map.panTo(position);
     }
-  }, [selectedId, ready]);
+  }, [selectedId, ready, fitPadding]);
+
+  // The map-error copy starts below the floating card on the mobile /map shell: use the
+  // measured fit padding (card bottom + 16) and a static fallback before measurement.
+  // Desktop and /park stay centered; the overlay scrolls if the content is taller than
+  // the space between the card and the bottom of the map.
+  const errorTop = loadError
+    ? (fitPadding?.top ??
+      (typeof window !== "undefined" &&
+      scopedShell &&
+      window.matchMedia("(max-width: 1023.98px)").matches
+        ? ERROR_TOP_FALLBACK
+        : undefined))
+    : undefined;
+
+  /** Custom mobile zoom: a user gesture, like Google's own +/- (no programmatic suppression). */
+  function zoomBy(delta: number) {
+    const map = mapRef.current;
+    if (!map) return;
+    const current = map.getZoom();
+    map.setZoom((typeof current === "number" ? current : 14) + delta);
+  }
 
   return (
     <div className="relative w-full h-full min-h-[60vh] lg:min-h-0">
       <div ref={mapEl} className="absolute inset-0" />
       {loadError && (
-        <div
-          role="alert"
-          className="absolute inset-0 z-20 grid place-items-center bg-background/95 p-6"
-        >
-          <div className="max-w-sm text-center space-y-3">
-            <AlertTriangle className="w-8 h-8 mx-auto text-destructive" aria-hidden />
-            <p className="font-bold">
-              {loadError === "auth"
-                ? "The map is unavailable right now (map access was refused)."
-                : "The map couldn't load."}
-            </p>
-            <p className="text-sm text-muted-foreground">
-              {loadError === "auth"
-                ? "This is a setup problem on our side, such as the map key or billing. You can still browse spaces as a list."
-                : "Check your connection and try again, or browse spaces as a list."}
-            </p>
-            <div className="flex gap-2 justify-center">
-              {loadError === "load" && (
-                <button
-                  onClick={retry}
-                  className="min-h-11 px-4 rounded-full bg-primary text-primary-foreground font-semibold text-sm"
-                >
-                  Retry
-                </button>
-              )}
-              {onShowList && (
-                <button
-                  onClick={onShowList}
-                  className="min-h-11 px-4 rounded-full border border-border font-semibold text-sm"
-                >
-                  Show list instead
-                </button>
-              )}
+        <div role="alert" className="absolute inset-0 z-20 overflow-y-auto bg-background/95">
+          <div
+            className="flex min-h-full flex-col items-center justify-center gap-3 p-6 text-center"
+            style={errorTop != null ? { paddingTop: errorTop } : undefined}
+          >
+            <div className="max-w-sm text-center space-y-3">
+              <AlertTriangle className="w-8 h-8 mx-auto text-destructive" aria-hidden />
+              <p className="font-bold">
+                {loadError === "auth"
+                  ? "The map is unavailable right now (map access was refused)."
+                  : "The map couldn't load."}
+              </p>
+              <p className="text-sm text-muted-foreground">
+                {loadError === "auth"
+                  ? "This is a setup problem on our side, such as the map key or billing. You can still browse spaces as a list."
+                  : "Check your connection and try again, or browse spaces as a list."}
+              </p>
+              <div className="flex gap-2 justify-center">
+                {loadError === "load" && (
+                  <button
+                    onClick={retry}
+                    className="min-h-11 px-4 rounded-full bg-primary text-primary-foreground font-semibold text-sm"
+                  >
+                    Retry
+                  </button>
+                )}
+                {onShowList && (
+                  <button
+                    onClick={onShowList}
+                    className="min-h-11 px-4 rounded-full border border-border font-semibold text-sm"
+                  >
+                    Show list instead
+                  </button>
+                )}
+              </div>
             </div>
           </div>
+        </div>
+      )}
+      {onLocate && !selectedId && (
+        <div
+          role="group"
+          aria-label="Map controls"
+          className="absolute right-3 bottom-4 z-20 flex flex-col gap-2 lg:hidden"
+        >
+          <button
+            type="button"
+            onClick={onLocate}
+            aria-label="My location"
+            title="My location"
+            className={MAP_CONTROL_BUTTON}
+          >
+            <LocateFixed className="h-4 w-4" aria-hidden />
+          </button>
+          {ready && !loadError && (
+            <>
+              <button
+                type="button"
+                onClick={() => zoomBy(1)}
+                aria-label="Zoom in"
+                title="Zoom in"
+                className={MAP_CONTROL_BUTTON}
+              >
+                <Plus className="h-4 w-4" aria-hidden />
+              </button>
+              <button
+                type="button"
+                onClick={() => zoomBy(-1)}
+                aria-label="Zoom out"
+                title="Zoom out"
+                className={MAP_CONTROL_BUTTON}
+              >
+                <Minus className="h-4 w-4" aria-hidden />
+              </button>
+            </>
+          )}
         </div>
       )}
       <div className="absolute top-3 left-3 right-3 z-30">

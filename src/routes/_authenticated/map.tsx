@@ -902,7 +902,9 @@ function MapPage() {
         One header for both views: a floating dark-glass search/filter card over the map on
         mobile (map view), a normal-flow card above the list (list view), and a full-width
         dark band above the split at lg. It stays a single DOM instance so every control
-        (`When? Arrive`, `Length`, `Search`, `Filter`, `List`, `My location`, …) exists once.
+        (`When? Arrive`, `Length`, `Search`, `Filter`, `List`, …) exists once; `My location`
+        also lives in the mobile map controls, with the header copy hidden in Map view so
+        exactly one is visible per viewport/view.
       */}
       <div
         ref={headerCardRef}
@@ -1088,13 +1090,15 @@ function MapPage() {
                 </span>
               )}
             </button>
+            {/* Mobile Map view uses the right-edge map controls for My location; the
+                header copy stays for the mobile List view and desktop (exactly one visible). */}
             <button
               onClick={() => locate(true)}
               aria-label="My location"
               title="My location"
-              className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-muted text-foreground"
+              className={`${view === "map" ? "hidden lg:grid" : "grid"} h-11 w-11 shrink-0 place-items-center rounded-full bg-muted text-foreground`}
             >
-              <LocateFixed className="w-4 h-4" />
+              <LocateFixed className="w-4 h-4" aria-hidden />
             </button>
             {show3DToggle && (
               <div
@@ -1318,6 +1322,7 @@ function MapPage() {
                 onPinClick={selectSlot}
                 onViewportChange={handleViewportChange}
                 onMapClick={() => setSelectedSlotId(null)}
+                onLocate={() => locate(true)}
               />
             </Suspense>
           </ClientOnly>
