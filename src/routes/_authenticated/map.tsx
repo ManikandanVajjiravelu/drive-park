@@ -74,6 +74,9 @@ const CHENNAI: [number, number] = [13.05, 80.24];
 /** The pill stays off until the camera has been still for this long. */
 const AREA_PILL_DEBOUNCE_MS = 400;
 
+/** Minimum breathing room above/below a card scrolled into view on the desktop list. */
+const LIST_SCROLL_INSET = 20;
+
 const SORT_TABS: { mode: MapSortMode; label: string }[] = [
   { mode: "best", label: "Best match" },
   { mode: "price", label: "Cheapest" },
@@ -495,12 +498,42 @@ function MapPage() {
   // Desktop pins drive the side list; the card refs are only registered there because the
   // list column exists at lg. On mobile the sheet is the only surface.
   const listRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const selectSlot = useCallback((id: string) => {
-    setSelectedSlotId(id);
-    if (typeof window !== "undefined" && window.matchMedia("(min-width: 64rem)").matches) {
-      listRefs.current.get(id)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    }
-  }, []);
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  /**
+   * Bring the selected pin's card into view on desktop without touching the page/header.
+   * Scrolling only the list (with an inset) avoids the old `scrollIntoView`, which aligned
+   * a card flush to the list edge (cutting it off at the top) and could move ancestors;
+   * selecting the first card simply returns the list to its top.
+   */
+  const selectSlot = useCallback(
+    (id: string) => {
+      setSelectedSlotId(id);
+      if (typeof window === "undefined" || !window.matchMedia("(min-width: 64rem)").matches) {
+        return;
+      }
+      const list = listScrollRef.current;
+      const card = listRefs.current.get(id);
+      if (!list || !card) return;
+      if (sorted[0]?.id === id) {
+        list.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+      const listRect = list.getBoundingClientRect();
+      const cardRect = card.getBoundingClientRect();
+      if (cardRect.top < listRect.top + LIST_SCROLL_INSET) {
+        list.scrollTo({
+          top: Math.max(0, list.scrollTop + (cardRect.top - listRect.top) - LIST_SCROLL_INSET),
+          behavior: "smooth",
+        });
+      } else if (cardRect.bottom > listRect.bottom - LIST_SCROLL_INSET) {
+        list.scrollTo({
+          top: list.scrollTop + (cardRect.bottom - listRect.bottom) + LIST_SCROLL_INSET,
+          behavior: "smooth",
+        });
+      }
+    },
+    [sorted],
+  );
 
   // 3D (flagged). Locked policy for every slot except the caller's own; exact data is
   // requested only for own slots — never for other users' slots.
@@ -599,6 +632,18 @@ function MapPage() {
         ? "Open"
         : null;
 
+  /** One button, rendered in the mobile header stack and on the desktop map canvas. */
+  const areaPill = (
+    <button
+      onClick={searchThisArea}
+      disabled={search.isFetching}
+      className="flex min-h-11 items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-bold text-primary-foreground shadow-lg disabled:opacity-60"
+    >
+      <Search className="w-3.5 h-3.5" />
+      {search.isFetching ? "Searching…" : "Search this area"}
+    </button>
+  );
+
   return (
     <div
       className="dark relative flex min-h-[calc(100dvh-5rem)] flex-col bg-background text-foreground lg:h-dvh lg:min-h-0"
@@ -624,29 +669,26 @@ function MapPage() {
           view === "map"
             ? "absolute inset-x-3 top-[5rem] z-30 lg:static lg:inset-auto lg:z-auto"
             : "relative z-10 mx-3 mt-3 lg:static lg:mx-0 lg:mt-0 lg:z-auto"
-        } rounded-2xl border border-border/60 bg-card/95 p-3.5 text-foreground shadow-2xl backdrop-blur-xl lg:rounded-none lg:border-x-0 lg:border-t-0 lg:border-b lg:border-border/60 lg:bg-[var(--surface-dark)] lg:px-6 lg:pb-4 lg:pt-5 lg:shadow-none lg:backdrop-blur-none`}
+        } rounded-2xl border border-border/60 bg-card/95 p-3 text-foreground shadow-2xl backdrop-blur-xl lg:rounded-none lg:border-x-0 lg:border-t-0 lg:border-b lg:border-border/60 lg:bg-[var(--surface-dark)] lg:px-6 lg:pb-3 lg:pt-3 lg:shadow-none lg:backdrop-blur-none`}
       >
-        <div className="flex items-center justify-between">
-          <div>
-            <div className="text-xs text-muted-foreground font-semibold uppercase tracking-wider truncate max-w-[60vw]">
-              {destination
-                ? `Near ${destination.label}`
-                : located
-                  ? "Near you"
-                  : "Showing Chennai (location off)"}
-            </div>
-            <h1 className="text-2xl font-black mt-0.5">Find parking</h1>
+        <div className="min-w-0">
+          <div className="max-w-[60vw] truncate text-[10px] font-semibold uppercase leading-none tracking-[0.12em] text-muted-foreground">
+            {destination
+              ? `Near ${destination.label}`
+              : located
+                ? "Near you"
+                : "Showing Chennai (location off)"}
           </div>
-          <div className="text-right">
-            <div className="text-2xl font-black text-primary">{openCount}</div>
-            <div className="text-[10px] text-muted-foreground font-semibold uppercase">
-              {windowActive ? "free then" : "spots open"}
-            </div>
+          <div className="mt-1 flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+            <h1 className="text-lg font-black leading-tight lg:text-xl">Find parking</h1>
+            <span className="text-[11px] font-bold text-primary lg:text-xs">
+              · {openCount} {windowActive ? "free then" : "open"}
+            </span>
           </div>
         </div>
 
         {destination && (
-          <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-muted px-3 py-2 text-xs">
+          <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-muted px-3 py-1.5 text-xs">
             <div className="flex items-center gap-2 min-w-0">
               <Navigation2 className="w-3.5 h-3.5 text-primary shrink-0" />
               <span className="truncate">
@@ -656,7 +698,7 @@ function MapPage() {
             <button
               onClick={() => clearDestination()}
               aria-label="Clear destination"
-              className="min-h-11 px-2 text-muted-foreground font-semibold"
+              className="min-h-9 px-2 text-muted-foreground font-semibold"
             >
               Clear
             </button>
@@ -664,7 +706,7 @@ function MapPage() {
         )}
 
         {!destination && recents.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
             <span className="text-muted-foreground font-semibold text-[10px] uppercase tracking-wider">
               Recent
             </span>
@@ -676,7 +718,7 @@ function MapPage() {
                   handleDestinationChange({ lat: place.lat, lng: place.lng, label: place.label })
                 }
                 aria-label={`Recent: ${place.label}`}
-                className="min-h-11 max-w-[12rem] truncate rounded-full bg-muted px-3 font-semibold"
+                className="min-h-9 max-w-[11rem] truncate rounded-full bg-muted px-3 py-1.5 font-semibold"
               >
                 {place.label}
               </button>
@@ -688,160 +730,153 @@ function MapPage() {
                 setRecents([]);
               }}
               aria-label="Clear recent destinations"
-              className="min-h-11 px-2 font-semibold text-muted-foreground"
+              className="min-h-9 px-2 font-semibold text-muted-foreground"
             >
               Clear recent
             </button>
           </div>
         )}
 
-        <form
-          className="mt-3 flex flex-wrap items-end gap-2 text-xs"
-          aria-label="When do you need parking?"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submitWindow();
-          }}
-        >
-          <label className="flex-1 min-w-[10rem] lg:min-w-0 lg:max-w-xs lg:flex-none">
-            <span className="block text-muted-foreground font-semibold uppercase text-[10px] mb-1">
-              When? Arrive
-            </span>
-            <input
-              type="datetime-local"
-              value={arrive}
-              onChange={(e) => setArrive(e.target.value)}
-              className="w-full min-h-11 rounded-xl border border-border/70 bg-muted px-2.5 text-foreground"
-            />
-          </label>
-          <label className="w-24">
-            <span className="block text-muted-foreground font-semibold uppercase text-[10px] mb-1">
-              Length ({UNIT_LABEL[rate]})
-            </span>
-            <input
-              type="number"
-              min={lim.min}
-              max={lim.max}
-              step={lim.step}
-              value={length}
-              onChange={(e) => setLength(+e.target.value)}
-              aria-invalid={!lengthOk}
-              className="w-full min-h-11 rounded-xl border border-border/70 bg-muted px-2.5 text-foreground"
-            />
-          </label>
-          <button
-            type="submit"
-            disabled={!lengthOk || !arriveCheck.ok || search.isFetching}
-            aria-busy={search.isFetching}
-            className="min-h-11 px-4 rounded-full bg-primary text-primary-foreground font-semibold disabled:opacity-60"
-          >
-            {search.isFetching ? "Searching…" : "Search"}
-          </button>
-          {win && (
-            <button
-              type="button"
-              onClick={() => setWin(null)}
-              className="min-h-11 px-3 rounded-full bg-muted font-semibold"
+        <div className="mt-2.5 lg:flex lg:items-end lg:gap-3">
+          <div className="min-w-0 lg:flex-1">
+            <form
+              className="flex flex-wrap items-end gap-1.5 text-xs lg:gap-2"
+              aria-label="When do you need parking?"
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitWindow();
+              }}
             >
-              Clear
-            </button>
-          )}
-        </form>
-        {!lengthOk && (
-          <p className="mt-1 text-xs text-muted-foreground">
-            Length must be {lim.min}–{lim.max} {UNIT_LABEL[rate]}
-            {rate === "hourly" ? " in half-hour steps" : ""}.
-          </p>
-        )}
-        {!arriveCheck.ok && (
-          <p className="mt-1 text-xs text-muted-foreground">{arriveCheck.message}</p>
-        )}
-        {win && search.isError && (
-          <div role="alert" className="mt-2 flex items-center gap-2 text-xs">
-            <span>{(search.error as Error)?.message || "Search failed."}</span>
-            <button
-              onClick={() => search.refetch()}
-              className="min-h-11 px-3 rounded-full bg-muted font-semibold"
-            >
-              Retry
-            </button>
-          </div>
-        )}
-
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <div className="flex min-w-[8.5rem] flex-1 rounded-full bg-muted p-1 lg:hidden">
-            <button
-              onClick={() => setView("map")}
-              className={`flex min-h-9 flex-1 items-center justify-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition ${view === "map" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
-            >
-              <MapPin className="w-3.5 h-3.5" />
-              Map
-            </button>
-            <button
-              onClick={() => setView("list")}
-              className={`flex min-h-9 flex-1 items-center justify-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition ${view === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
-            >
-              <ListIcon className="w-3.5 h-3.5" />
-              List
-            </button>
-          </div>
-          <button
-            onClick={() => setShowFilters(!showFilters)}
-            aria-expanded={showFilters}
-            className={`flex min-h-11 items-center gap-1 rounded-full px-3.5 text-xs font-semibold ${showFilters ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}
-          >
-            <Filter className="w-3.5 h-3.5" />
-            Filter
-          </button>
-          <button
-            onClick={() => locate(true)}
-            aria-label="My location"
-            title="My location"
-            className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-muted text-foreground"
-          >
-            <LocateFixed className="w-4 h-4" />
-          </button>
-          {show3DToggle && (
-            <div
-              role="group"
-              aria-label="Map view"
-              className="flex rounded-full bg-muted p-1 text-xs font-bold text-foreground"
-            >
+              <label className="min-w-[7.5rem] flex-1 lg:w-64 lg:flex-none">
+                <span className="mb-0.5 block text-[9px] font-semibold uppercase leading-none text-muted-foreground lg:text-[10px]">
+                  When? Arrive
+                </span>
+                <input
+                  type="datetime-local"
+                  value={arrive}
+                  onChange={(e) => setArrive(e.target.value)}
+                  className="min-h-11 w-full min-w-0 rounded-xl border border-border/70 bg-muted px-2.5 text-foreground"
+                />
+              </label>
+              <label className="w-[4.25rem] shrink-0 lg:w-24">
+                <span className="mb-0.5 block text-[9px] font-semibold uppercase leading-none text-muted-foreground lg:text-[10px]">
+                  Length ({UNIT_LABEL[rate]})
+                </span>
+                <input
+                  type="number"
+                  min={lim.min}
+                  max={lim.max}
+                  step={lim.step}
+                  value={length}
+                  onChange={(e) => setLength(+e.target.value)}
+                  aria-invalid={!lengthOk}
+                  className="min-h-11 w-full rounded-xl border border-border/70 bg-muted px-2 text-foreground"
+                />
+              </label>
               <button
-                aria-pressed={!open3D}
-                onClick={() => setOpen3D(false)}
-                className={`min-h-11 min-w-11 rounded-full px-3 ${!open3D ? "bg-primary text-primary-foreground" : ""}`}
+                type="submit"
+                disabled={!lengthOk || !arriveCheck.ok || search.isFetching}
+                aria-busy={search.isFetching}
+                className="min-h-11 shrink-0 rounded-full bg-primary px-3.5 font-semibold text-primary-foreground disabled:opacity-60"
               >
-                2D
+                {search.isFetching ? "Searching…" : "Search"}
+              </button>
+              {win && (
+                <button
+                  type="button"
+                  onClick={() => setWin(null)}
+                  className="min-h-11 shrink-0 rounded-full bg-muted px-2.5 font-semibold"
+                >
+                  Clear
+                </button>
+              )}
+            </form>
+            {!lengthOk && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Length must be {lim.min}–{lim.max} {UNIT_LABEL[rate]}
+                {rate === "hourly" ? " in half-hour steps" : ""}.
+              </p>
+            )}
+            {!arriveCheck.ok && (
+              <p className="mt-1 text-xs text-muted-foreground">{arriveCheck.message}</p>
+            )}
+            {win && search.isError && (
+              <div role="alert" className="mt-2 flex items-center gap-2 text-xs">
+                <span>{(search.error as Error)?.message || "Search failed."}</span>
+                <button
+                  onClick={() => search.refetch()}
+                  className="min-h-11 px-3 rounded-full bg-muted font-semibold"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 lg:mt-0 lg:flex-none lg:gap-2">
+            <div className="flex min-w-[6.5rem] flex-1 rounded-full bg-muted p-1 lg:hidden">
+              <button
+                onClick={() => setView("map")}
+                className={`flex min-h-9 flex-1 items-center justify-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition ${view === "map" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
+              >
+                <MapPin className="w-3.5 h-3.5" />
+                Map
               </button>
               <button
-                aria-pressed={open3D}
-                onClick={start3D}
-                className={`min-h-11 min-w-11 rounded-full px-3 ${open3D ? "bg-primary text-primary-foreground" : ""}`}
+                onClick={() => setView("list")}
+                className={`flex min-h-9 flex-1 items-center justify-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition ${view === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
               >
-                3D
+                <ListIcon className="w-3.5 h-3.5" />
+                List
               </button>
             </div>
-          )}
+            <button
+              onClick={() => setShowFilters(!showFilters)}
+              aria-expanded={showFilters}
+              className={`flex min-h-11 items-center gap-1 rounded-full px-3.5 text-xs font-semibold ${showFilters ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}
+            >
+              <Filter className="w-3.5 h-3.5" />
+              Filter
+            </button>
+            <button
+              onClick={() => locate(true)}
+              aria-label="My location"
+              title="My location"
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-muted text-foreground"
+            >
+              <LocateFixed className="w-4 h-4" />
+            </button>
+            {show3DToggle && (
+              <div
+                role="group"
+                aria-label="Map view"
+                className="flex rounded-full bg-muted p-1 text-xs font-bold text-foreground"
+              >
+                <button
+                  aria-pressed={!open3D}
+                  onClick={() => setOpen3D(false)}
+                  className={`min-h-11 min-w-11 rounded-full px-3 ${!open3D ? "bg-primary text-primary-foreground" : ""}`}
+                >
+                  2D
+                </button>
+                <button
+                  aria-pressed={open3D}
+                  onClick={start3D}
+                  className={`min-h-11 min-w-11 rounded-full px-3 ${open3D ? "bg-primary text-primary-foreground" : ""}`}
+                >
+                  3D
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
-        {showAreaPill && (
-          <div className="mt-3 flex justify-center">
-            <button
-              onClick={searchThisArea}
-              disabled={search.isFetching}
-              className="flex min-h-11 items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-bold text-primary-foreground shadow-lg disabled:opacity-60"
-            >
-              <Search className="w-3.5 h-3.5" />
-              {search.isFetching ? "Searching…" : "Search this area"}
-            </button>
-          </div>
-        )}
+        {showAreaPill && <div className="mt-2.5 flex justify-center lg:hidden">{areaPill}</div>}
 
         {showFilters && (
           <div
             aria-live="polite"
-            className="mt-4 max-h-[55dvh] space-y-3 overflow-y-auto pr-1 text-xs animate-in fade-in slide-in-from-top-2 duration-200 lg:grid lg:max-h-none lg:grid-cols-2 lg:gap-x-8 lg:gap-y-4 lg:space-y-0 lg:overflow-visible lg:pr-0 xl:grid-cols-3"
+            className="mt-3 max-h-[55dvh] space-y-3 overflow-y-auto pr-1 text-xs animate-in fade-in slide-in-from-top-2 duration-200 lg:grid lg:max-h-none lg:grid-cols-2 lg:gap-x-8 lg:gap-y-4 lg:space-y-0 lg:overflow-visible lg:pr-0 xl:grid-cols-3"
           >
             {locNotice && (
               <p role="status" className="text-xs text-muted-foreground lg:col-span-full">
@@ -959,7 +994,7 @@ function MapPage() {
         {truncated && (
           <p
             role="status"
-            className="mt-3 rounded-xl border border-border/60 bg-muted px-3 py-2 text-xs font-semibold text-muted-foreground"
+            className="mt-2.5 rounded-xl border border-border/60 bg-muted px-3 py-2 text-xs font-semibold text-muted-foreground"
           >
             Showing the nearest {SEARCH_RESULT_CAP} — narrow your search
           </p>
@@ -1021,6 +1056,12 @@ function MapPage() {
             </Suspense>
           </ClientOnly>
 
+          {/* Desktop: the pill belongs on the map canvas (top-left, clear of the
+              destination field), not centered in the header band. */}
+          {showAreaPill && (
+            <div className="absolute left-4 top-20 z-20 hidden lg:block">{areaPill}</div>
+          )}
+
           {selectedSlot && (
             <MapSlotSheet
               slot={selectedSlot}
@@ -1033,11 +1074,12 @@ function MapPage() {
           )}
         </div>
         <div
+          ref={listScrollRef}
           className={`${
             view === "list"
               ? "relative z-10 flex-1 px-4 pb-8 pt-4 lg:relative lg:z-auto lg:block"
               : "hidden lg:relative lg:block"
-          } space-y-3 lg:h-full lg:w-1/3 lg:overflow-y-auto lg:border-l lg:border-border/60 lg:px-5 lg:py-5`}
+          } space-y-3 overscroll-contain lg:h-full lg:w-1/3 lg:overflow-y-auto lg:scroll-pt-4 lg:border-l lg:border-border/60 lg:px-5 lg:pb-6 lg:pt-4`}
         >
           <div role="group" aria-label="Sort results" className="flex flex-wrap gap-1.5">
             {SORT_TABS.map((tab) => (
