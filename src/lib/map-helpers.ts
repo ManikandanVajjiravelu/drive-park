@@ -274,6 +274,9 @@ export type FilterableSlot = {
   hourly_rate?: number;
   daily_rate?: number;
   monthly_rate?: number;
+  rating?: number | null;
+  status?: string | null;
+  is_available?: boolean | null;
 };
 
 export type MapFilters = {
@@ -285,6 +288,20 @@ export type MapFilters = {
   slotTypes: readonly string[];
   /** The price bound, applied to the price shown on the pin. */
   maxPrice: number;
+  /** Quick chip: only spaces open now (window verdict when a search is active, else host flag). */
+  openNow?: boolean;
+  /** Quick chip: minimum host rating, inclusive (4.5 → `rating >= 4.5`). Null/undefined = off. */
+  minRating?: number | null;
+};
+
+/**
+ * Window-search context for the map filters. With a window active, availability comes only
+ * from the search's own verdict; a slot the search did not return is unknown (and so not
+ * "open now"). Without a window the host's open flag is used instead.
+ */
+export type FilterContext<T extends FilterableSlot = FilterableSlot> = {
+  windowActive: boolean;
+  availableOf?: (slot: T) => boolean | null | undefined;
 };
 
 /** Dimensions that have their own toggle group and can be counted independently. */
@@ -293,20 +310,51 @@ export type FacetDim = "vehicle" | "slotTypes" | "amenities";
 /** Space types default to standard when the column is null (same rule as the map). */
 export const DEFAULT_SLOT_TYPE = "standard_car";
 
+/** Inclusive minimum for the quick "★ 4.5+" rating chip. */
+export const MIN_RATING_THRESHOLD = 4.5;
+/** The same amenity key the Filter panel's Covered button toggles. */
+export const COVERED_AMENITY = "covered";
+/** The same space-type key the Filter panel's EV Charging Slot button toggles. */
+export const EV_SLOT_TYPE = "ev";
+
 const amenityOn = (slot: FilterableSlot, key: string) =>
   Boolean((slot as unknown as Record<string, unknown>)[key]);
 
+/** Inclusive minimum rating; a missing or non-numeric rating counts as 0. */
+export function minRatingFilter(
+  slot: { rating?: number | null },
+  minRating: number | null | undefined,
+): boolean {
+  if (minRating == null) return true;
+  return (Number(slot.rating) || 0) >= minRating;
+}
+
+export type OpenNowSlot = { status?: string | null; is_available?: boolean | null };
+export type OpenNowContext = { windowActive: boolean; available?: boolean | null };
+
 /**
- * The one filtering rule for the map: vehicle, the price shown on the pin, space type and
- * amenities. `skip` omits one dimension so the same rule can count "how many would match
- * if I toggled this on". A null price (a slot the search did not return) is never hidden
- * by the price bound — an unknown price is not an expensive price.
+ * One rule for "Open Now" across chips, counts and lists. With a window search active only
+ * the search's availability verdict decides (slots outside the results are unknown, never
+ * open); with no window, the host's open flag and is_available decide.
+ */
+export function openNowPredicate(slot: OpenNowSlot, context: OpenNowContext): boolean {
+  if (context.windowActive) return context.available === true;
+  return slot.status === "open" && slot.is_available !== false;
+}
+
+/**
+ * The one filtering rule for the map: vehicle, the price shown on the pin, space type,
+ * amenities and the two quick-chip filters (Open Now, minimum rating). `skip` omits one of
+ * the panel dimensions so the same rule can count "how many would match if I toggled this
+ * on". A null price (a slot the search did not return) is never hidden by the price bound —
+ * an unknown price is not an expensive price.
  */
 export function matchesFilters<T extends FilterableSlot>(
   slot: T,
   filters: MapFilters,
   priceOf: (slot: T) => number | null,
   skip?: FacetDim,
+  context?: FilterContext<T>,
 ): boolean {
   if (
     skip !== "vehicle" &&
@@ -326,6 +374,15 @@ export function matchesFilters<T extends FilterableSlot>(
   if (skip !== "amenities") {
     for (const key of filters.amenities) if (!amenityOn(slot, key)) return false;
   }
+  if (
+    filters.openNow &&
+    !openNowPredicate(slot, {
+      windowActive: context?.windowActive ?? false,
+      available: context?.availableOf?.(slot),
+    })
+  )
+    return false;
+  if (!minRatingFilter(slot, filters.minRating)) return false;
   return true;
 }
 
@@ -352,9 +409,10 @@ export function facetCounts<T extends FilterableSlot>(
   filters: MapFilters,
   priceOf: (slot: T) => number | null,
   options: FacetOptions,
+  context?: FilterContext<T>,
 ): FacetCounts {
   const passing = (skip?: FacetDim) =>
-    slots.filter((slot) => matchesFilters(slot, filters, priceOf, skip));
+    slots.filter((slot) => matchesFilters(slot, filters, priceOf, skip, context));
 
   const counts: FacetCounts = { amenities: {}, slotTypes: {}, vehicles: {}, rates: {} };
 
@@ -387,6 +445,90 @@ export function facetCounts<T extends FilterableSlot>(
   }
 
   return counts;
+}
+
+/* ------------------------------------------------------------- quick chips */
+
+/** Quick-filter chips. They all read and write the same state the Filter panel uses. */
+export type QuickChip = "openNow" | "lowestPrice" | "covered" | "ev" | "rating45";
+
+export type ActiveFilterInput = {
+  vehicle: VehicleFilter;
+  amenities: readonly string[];
+  slotTypes: readonly string[];
+  openNow?: boolean;
+  minRating?: number | null;
+  /** True once the driver has chosen a max price (a null choice means "untouched slider"). */
+  maxPriceActive?: boolean;
+};
+
+/**
+ * Number of active filter items shown on the Filter button: vehicle, each selected space
+ * type, each selected amenity, a user-set max price, Open Now and minimum rating. The sort
+ * (Lowest Price / Best match / Cheapest / Closest), the rate/price display mode and the
+ * window/destination are not filters and are excluded.
+ */
+export function activeFilterCount(input: ActiveFilterInput): number {
+  return (
+    (input.vehicle !== "all" ? 1 : 0) +
+    input.slotTypes.length +
+    input.amenities.length +
+    (input.maxPriceActive ? 1 : 0) +
+    (input.openNow ? 1 : 0) +
+    (input.minRating != null ? 1 : 0)
+  );
+}
+
+export type ChipFilterState = {
+  openNow: boolean;
+  amenities: readonly string[];
+  slotTypes: readonly string[];
+  minRating: number | null;
+  sortMode: MapSortMode;
+};
+
+export type ChipFilterPatch = {
+  openNow?: boolean;
+  amenities?: readonly string[];
+  slotTypes?: readonly string[];
+  minRating?: number | null;
+  sortMode?: MapSortMode;
+};
+
+function toggledValue(list: readonly string[], value: string): readonly string[] {
+  return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
+}
+
+/** Active state for each quick chip, derived from the same filter/sort state as the panel. */
+export function chipStates(state: ChipFilterState): Record<QuickChip, boolean> {
+  return {
+    openNow: state.openNow,
+    lowestPrice: state.sortMode === "price",
+    covered: state.amenities.includes(COVERED_AMENITY),
+    ev: state.slotTypes.includes(EV_SLOT_TYPE),
+    rating45: state.minRating != null,
+  };
+}
+
+/**
+ * Toggle one quick chip into a patch for the existing filter/sort state. Covered and EV
+ * toggle the exact amenity/space-type entries the Filter panel uses; Lowest Price is only
+ * a sort toggle (`price` ↔ `best`); Open Now and ★ 4.5+ set the chip-only filter fields.
+ * The returned patch contains only the changed field and never mutates the input.
+ */
+export function chipsToFilterPatch(chip: QuickChip, state: ChipFilterState): ChipFilterPatch {
+  switch (chip) {
+    case "openNow":
+      return { openNow: !state.openNow };
+    case "lowestPrice":
+      return { sortMode: state.sortMode === "price" ? "best" : "price" };
+    case "covered":
+      return { amenities: toggledValue(state.amenities, COVERED_AMENITY) };
+    case "ev":
+      return { slotTypes: toggledValue(state.slotTypes, EV_SLOT_TYPE) };
+    case "rating45":
+      return { minRating: state.minRating == null ? MIN_RATING_THRESHOLD : null };
+  }
 }
 
 /* -------------------------------------------------------- owner demand helpers */

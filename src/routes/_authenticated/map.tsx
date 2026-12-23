@@ -30,9 +30,17 @@ import {
   Navigation2,
   LocateFixed,
   Search,
+  Clock,
+  ArrowDownWideNarrow,
+  Shield,
+  Zap,
+  type LucideIcon,
 } from "lucide-react";
 import { priceSliderRange } from "@/lib/google-maps";
 import {
+  activeFilterCount,
+  chipStates,
+  chipsToFilterPatch,
   facetCounts,
   haversineKm,
   isValidDuration,
@@ -49,6 +57,7 @@ import {
   type LatLng,
   type MapFilters,
   type MapSortMode,
+  type QuickChip,
 } from "@/lib/map-helpers";
 import { AMENITIES, slotAmenities, type AmenityKey } from "@/lib/amenities";
 import { SLOT_TYPE_LABELS, type SlotType } from "@/lib/pricing";
@@ -84,6 +93,51 @@ const SORT_TABS: { mode: MapSortMode; label: string }[] = [
   { mode: "best", label: "Best match" },
   { mode: "price", label: "Cheapest" },
   { mode: "distance", label: "Closest" },
+];
+
+/**
+ * Quick-filter chips. Every chip maps onto the existing filter/sort state (no separate chip
+ * state): Open Now and ★ 4.5+ are extra filter fields, Covered/EV are the panel's own
+ * amenity/space-type toggles, and Lowest Price only flips the existing sort mode.
+ * "Instant Book" is deliberately absent — there is no instant-book flow, and the Entry
+ * pass needs a booking/pass context the map does not load.
+ */
+const QUICK_CHIPS: {
+  id: QuickChip;
+  label: string;
+  icon?: LucideIcon;
+  /** Active styling; inactive chips share the muted pill treatment. */
+  activeClass: string;
+}[] = [
+  {
+    id: "openNow",
+    label: "Open Now",
+    icon: Clock,
+    activeClass: "bg-success text-success-foreground",
+  },
+  {
+    id: "lowestPrice",
+    label: "Lowest Price",
+    icon: ArrowDownWideNarrow,
+    activeClass: "bg-primary text-primary-foreground",
+  },
+  {
+    id: "covered",
+    label: "Covered",
+    icon: Shield,
+    activeClass: "bg-primary text-primary-foreground",
+  },
+  {
+    id: "ev",
+    label: "EV Charging",
+    icon: Zap,
+    activeClass: "bg-primary text-primary-foreground",
+  },
+  {
+    id: "rating45",
+    label: "★ 4.5+",
+    activeClass: "bg-primary text-primary-foreground",
+  },
 ];
 
 const REASON_TEXT: Record<QuoteReason, string | null> = {
@@ -161,6 +215,9 @@ function MapPage() {
   const [maxPriceChoice, setMaxPriceChoice] = useState<number | null>(null);
   const [amenities, setAmenities] = useState<Set<AmenityKey>>(new Set());
   const [slotTypes, setSlotTypes] = useState<Set<SlotType>>(new Set());
+  // Quick-chip-only filters; Covered/EV and Lowest Price use the existing state above.
+  const [openNow, setOpenNow] = useState(false);
+  const [minRating, setMinRating] = useState<number | null>(null);
   const [showFilters, setShowFilters] = useState(false);
   const [sortMode, setSortMode] = useState<MapSortMode>("best");
   const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
@@ -270,24 +327,43 @@ function MapPage() {
       amenities: [...amenities],
       slotTypes: [...slotTypes],
       maxPrice,
+      openNow,
+      minRating,
     }),
-    [vehicle, rate, amenities, slotTypes, maxPrice],
+    [vehicle, rate, amenities, slotTypes, maxPrice, openNow, minRating],
+  );
+
+  // Open Now follows the same verdict the map uses: window availability when a search is
+  // active (outside results are unknown, not open), the host flag otherwise.
+  const filterContext = useMemo(
+    () => ({
+      windowActive,
+      availableOf: (s: Slot) => results.get(s.id)?.available ?? null,
+    }),
+    [windowActive, results],
   );
 
   const filtered = useMemo(
-    () => slots.filter((s) => matchesFilters(s, filters, priceOf)),
-    [slots, filters, priceOf],
+    () => slots.filter((s) => matchesFilters(s, filters, priceOf, undefined, filterContext)),
+    [slots, filters, priceOf, filterContext],
   );
 
-  // Counts for the filter labels ("CCTV (12)"); they follow every other active filter.
+  // Counts for the filter labels ("CCTV (12)"); they follow every other active filter,
+  // including Open Now and ★ 4.5+.
   const counts = useMemo(
     () =>
-      facetCounts(slots, filters, priceOf, {
-        amenityKeys: AMENITIES.map((a) => a.key),
-        slotTypeKeys: Object.keys(SLOT_TYPE_LABELS),
-        rateKeys: ["hourly", "daily", "monthly"],
-      }),
-    [slots, filters, priceOf],
+      facetCounts(
+        slots,
+        filters,
+        priceOf,
+        {
+          amenityKeys: AMENITIES.map((a) => a.key),
+          slotTypeKeys: Object.keys(SLOT_TYPE_LABELS),
+          rateKeys: ["hourly", "daily", "monthly"],
+        },
+        filterContext,
+      ),
+    [slots, filters, priceOf, filterContext],
   );
 
   const sorted = useMemo(() => {
@@ -318,18 +394,57 @@ function MapPage() {
     if (view !== "map") setSelectedSlotId(null);
   }, [view]);
 
+  // A quick chip (or any filter/search) that hides the selected pin also dismisses its
+  // selection, so clearing the filter later cannot pop a stale sheet back open.
+  useEffect(() => {
+    if (selectedSlotId && !sorted.some((s) => s.id === selectedSlotId)) {
+      setSelectedSlotId(null);
+    }
+  }, [sorted, selectedSlotId]);
+
   const openCount = windowActive
     ? sorted.filter((s) => results.get(s.id)?.available).length
     : sorted.filter((s) => s.status === "open" && s.is_available !== false).length;
   const outsideCount = windowActive ? sorted.filter((s) => !results.get(s.id)).length : 0;
 
-  const hasActiveFilters =
-    vehicle !== "all" || amenities.size > 0 || slotTypes.size > 0 || maxPriceChoice !== null;
+  // Chips read the same state as the panel: Covered = "covered" amenity, EV = "ev" space
+  // type, Lowest Price = sortMode "price", Open Now / ★ 4.5+ = the two chip-only fields.
+  const chipStateInput = {
+    openNow,
+    amenities: [...amenities],
+    slotTypes: [...slotTypes],
+    minRating,
+    sortMode,
+  };
+  const chipPressed = chipStates(chipStateInput);
+  // Badge = active filter items; rate (price/display mode) and sort are excluded.
+  const filterCount = activeFilterCount({
+    vehicle,
+    amenities: chipStateInput.amenities,
+    slotTypes: chipStateInput.slotTypes,
+    openNow,
+    minRating,
+    maxPriceActive: maxPriceChoice !== null,
+  });
+  const hasActiveFilters = filterCount > 0;
+
   function clearFilters() {
     setVehicle("all");
     setAmenities(new Set());
     setSlotTypes(new Set());
     setMaxPriceChoice(null);
+    setOpenNow(false);
+    setMinRating(null);
+  }
+
+  /** Toggle one quick chip by patching the existing filter/sort state. */
+  function toggleChip(chip: QuickChip) {
+    const patch = chipsToFilterPatch(chip, chipStateInput);
+    if (patch.openNow !== undefined) setOpenNow(patch.openNow);
+    if (patch.sortMode !== undefined) setSortMode(patch.sortMode);
+    if (patch.minRating !== undefined) setMinRating(patch.minRating);
+    if (patch.amenities) setAmenities(new Set(patch.amenities as AmenityKey[]));
+    if (patch.slotTypes) setSlotTypes(new Set(patch.slotTypes as SlotType[]));
   }
 
   // The server caps the window search; anything past the cap is off the list, not closed.
@@ -730,6 +845,45 @@ function MapPage() {
     </button>
   );
 
+  /**
+   * One chips row rendered twice with responsive wrappers: inside the floating card on
+   * mobile and as a strip below the header band on desktop, so exactly one row is visible
+   * per viewport. Single scrollable row keeps the mobile card compact; hidden scrollbar.
+   */
+  const chipsRow = (
+    <div
+      role="group"
+      aria-label="Quick filters"
+      className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+    >
+      {QUICK_CHIPS.map((chip) => {
+        const pressed = chipPressed[chip.id];
+        const Icon = chip.icon;
+        return (
+          <button
+            key={chip.id}
+            type="button"
+            onClick={() => toggleChip(chip.id)}
+            aria-pressed={pressed}
+            title={
+              chip.id === "openNow"
+                ? windowActive
+                  ? "Available for your chosen time"
+                  : "Open according to the host"
+                : undefined
+            }
+            className={`inline-flex min-h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 text-xs font-semibold transition-colors ${
+              pressed ? chip.activeClass : "bg-muted text-muted-foreground hover:bg-muted/70"
+            }`}
+          >
+            {Icon && <Icon className="w-3.5 h-3.5" aria-hidden />}
+            {chip.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+
   return (
     <div
       className="dark relative flex min-h-[calc(100dvh-5rem)] flex-col bg-background text-foreground lg:h-dvh lg:min-h-0"
@@ -926,8 +1080,13 @@ function MapPage() {
               aria-expanded={showFilters}
               className={`flex min-h-11 items-center gap-1 rounded-full px-3.5 text-xs font-semibold ${showFilters ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}
             >
-              <Filter className="w-3.5 h-3.5" />
-              Filter
+              <Filter className="w-3.5 h-3.5" aria-hidden />
+              Filter{" "}
+              {filterCount > 0 && (
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-black leading-none text-accent-foreground">
+                  {filterCount}
+                </span>
+              )}
             </button>
             <button
               onClick={() => locate(true)}
@@ -960,6 +1119,9 @@ function MapPage() {
               </div>
             )}
           </div>
+
+          {/* Mobile: chips live inside the floating card, below the controls row. */}
+          <div className="mt-2.5 lg:hidden">{chipsRow}</div>
         </div>
 
         {showFilters && (
@@ -1088,6 +1250,11 @@ function MapPage() {
             Showing the nearest {SEARCH_RESULT_CAP} — narrow your search
           </p>
         )}
+      </div>
+
+      {/* Desktop: chips are their own strip directly below the header band. */}
+      <div className="hidden border-b border-border/60 bg-[var(--surface-dark)] px-6 py-2.5 lg:block">
+        {chipsRow}
       </div>
 
       <div className="contents lg:flex lg:min-h-0 lg:flex-1 lg:flex-row">
