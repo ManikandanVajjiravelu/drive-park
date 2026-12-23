@@ -59,7 +59,6 @@ import {
   readRecentPlaces,
   type RecentPlace,
 } from "@/lib/recent-places";
-import { ThemeQuickToggle } from "@/components/ThemeToggle";
 
 const SlotMap = lazy(() => import("@/components/SlotMap"));
 const Map3DDialog = lazy(() => import("@/components/Map3DDialog"));
@@ -101,7 +100,11 @@ type WindowQuery = {
 };
 
 function MapPage() {
-  const { data: slots = [] } = useSlots();
+  const { data: allSlots = [] } = useSlots();
+  // Hosts can hide a listing with is_available=false; the map must not show it as open
+  // (the public /park list already excludes those rows server-side). Filtering happens here
+  // so the shared useSlots query stays untouched.
+  const slots = useMemo(() => allSlots.filter((s) => s.is_available !== false), [allSlots]);
   const { data: favorites = [] } = useMyFavorites();
   const { data: lots = {} } = useLotOccupancy();
 
@@ -306,7 +309,7 @@ function MapPage() {
 
   const openCount = windowActive
     ? sorted.filter((s) => results.get(s.id)?.available).length
-    : sorted.filter((s) => s.status === "open").length;
+    : sorted.filter((s) => s.status === "open" && s.is_available !== false).length;
   const outsideCount = windowActive ? sorted.filter((s) => !results.get(s.id)).length : 0;
 
   const hasActiveFilters =
@@ -577,8 +580,30 @@ function MapPage() {
     return `₹${s[`${rate}_rate`]}/${unit}`;
   };
 
+  /**
+   * Sheet status follows the same honesty rule as the OPEN pill: a window verdict when a
+   * search is active (keeping the "Free for your time" wording), otherwise the host's
+   * explicit open flag (status='open' AND is_available, never status alone).
+   */
+  const selectedWindow = selectedSlot && windowActive ? windowPrices?.get(selectedSlot.id) : null;
+  const selectedHostOpen = selectedSlot
+    ? selectedSlot.status === "open" && selectedSlot.is_available !== false
+    : false;
+  const selectedStatus = !selectedSlot
+    ? null
+    : windowActive
+      ? selectedWindow?.available
+        ? "Free for your time"
+        : (selectedWindow?.reasonText ?? null)
+      : selectedHostOpen
+        ? "Open"
+        : null;
+
   return (
-    <div className="flex flex-col lg:h-dvh lg:min-h-0" style={{ minHeight: "calc(100dvh - 5rem)" }}>
+    <div
+      className="dark relative flex min-h-[calc(100dvh-5rem)] flex-col bg-background text-foreground lg:h-dvh lg:min-h-0"
+      style={{ colorScheme: "dark" }}
+    >
       <p role="status" aria-live="polite" className="sr-only" data-testid="map-status">
         {destination ? `Destination: ${destination.label}.` : "No destination selected."}{" "}
         {windowActive
@@ -588,10 +613,22 @@ function MapPage() {
           ? ` ${outsideCount} ${outsideCount === 1 ? "space" : "spaces"} ${WINDOW_OUTSIDE_LABEL.toLowerCase()}.`
           : ""}
       </p>
-      <div className="bg-[var(--surface-dark)] text-white px-5 pt-8 pb-5 rounded-b-3xl lg:rounded-b-none lg:border-b lg:border-border lg:px-8 lg:pb-4 lg:pt-6">
+      {/*
+        One header for both views: a floating dark-glass search/filter card over the map on
+        mobile (map view), a normal-flow card above the list (list view), and a full-width
+        dark band above the split at lg. It stays a single DOM instance so every control
+        (`When? Arrive`, `Length`, `Search`, `Filter`, `List`, `My location`, …) exists once.
+      */}
+      <div
+        className={`${
+          view === "map"
+            ? "absolute inset-x-3 top-[5rem] z-30 lg:static lg:inset-auto lg:z-auto"
+            : "relative z-10 mx-3 mt-3 lg:static lg:mx-0 lg:mt-0 lg:z-auto"
+        } rounded-2xl border border-border/60 bg-card/95 p-3.5 text-foreground shadow-2xl backdrop-blur-xl lg:rounded-none lg:border-x-0 lg:border-t-0 lg:border-b lg:border-border/60 lg:bg-[var(--surface-dark)] lg:px-6 lg:pb-4 lg:pt-5 lg:shadow-none lg:backdrop-blur-none`}
+      >
         <div className="flex items-center justify-between">
           <div>
-            <div className="text-xs text-white/60 font-semibold uppercase tracking-wider truncate max-w-[60vw]">
+            <div className="text-xs text-muted-foreground font-semibold uppercase tracking-wider truncate max-w-[60vw]">
               {destination
                 ? `Near ${destination.label}`
                 : located
@@ -602,14 +639,14 @@ function MapPage() {
           </div>
           <div className="text-right">
             <div className="text-2xl font-black text-primary">{openCount}</div>
-            <div className="text-[10px] text-white/60 font-semibold uppercase">
+            <div className="text-[10px] text-muted-foreground font-semibold uppercase">
               {windowActive ? "free then" : "spots open"}
             </div>
           </div>
         </div>
 
         {destination && (
-          <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-white/10 px-3 py-2 text-xs">
+          <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-muted px-3 py-2 text-xs">
             <div className="flex items-center gap-2 min-w-0">
               <Navigation2 className="w-3.5 h-3.5 text-primary shrink-0" />
               <span className="truncate">
@@ -619,7 +656,7 @@ function MapPage() {
             <button
               onClick={() => clearDestination()}
               aria-label="Clear destination"
-              className="min-h-11 px-2 text-white/60 font-semibold"
+              className="min-h-11 px-2 text-muted-foreground font-semibold"
             >
               Clear
             </button>
@@ -628,7 +665,7 @@ function MapPage() {
 
         {!destination && recents.length > 0 && (
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-            <span className="text-white/60 font-semibold text-[10px] uppercase tracking-wider">
+            <span className="text-muted-foreground font-semibold text-[10px] uppercase tracking-wider">
               Recent
             </span>
             {recents.map((place) => (
@@ -639,7 +676,7 @@ function MapPage() {
                   handleDestinationChange({ lat: place.lat, lng: place.lng, label: place.label })
                 }
                 aria-label={`Recent: ${place.label}`}
-                className="min-h-11 max-w-[12rem] truncate rounded-full bg-white/10 px-3 font-semibold"
+                className="min-h-11 max-w-[12rem] truncate rounded-full bg-muted px-3 font-semibold"
               >
                 {place.label}
               </button>
@@ -651,7 +688,7 @@ function MapPage() {
                 setRecents([]);
               }}
               aria-label="Clear recent destinations"
-              className="min-h-11 px-2 font-semibold text-white/60"
+              className="min-h-11 px-2 font-semibold text-muted-foreground"
             >
               Clear recent
             </button>
@@ -667,18 +704,18 @@ function MapPage() {
           }}
         >
           <label className="flex-1 min-w-[10rem] lg:min-w-0 lg:max-w-xs lg:flex-none">
-            <span className="block text-white/60 font-semibold uppercase text-[10px] mb-1">
+            <span className="block text-muted-foreground font-semibold uppercase text-[10px] mb-1">
               When? Arrive
             </span>
             <input
               type="datetime-local"
               value={arrive}
               onChange={(e) => setArrive(e.target.value)}
-              className="w-full min-h-11 rounded-xl bg-white/10 px-2 text-white [color-scheme:dark]"
+              className="w-full min-h-11 rounded-xl border border-border/70 bg-muted px-2.5 text-foreground"
             />
           </label>
           <label className="w-24">
-            <span className="block text-white/60 font-semibold uppercase text-[10px] mb-1">
+            <span className="block text-muted-foreground font-semibold uppercase text-[10px] mb-1">
               Length ({UNIT_LABEL[rate]})
             </span>
             <input
@@ -689,7 +726,7 @@ function MapPage() {
               value={length}
               onChange={(e) => setLength(+e.target.value)}
               aria-invalid={!lengthOk}
-              className="w-full min-h-11 rounded-xl bg-white/10 px-2 text-white"
+              className="w-full min-h-11 rounded-xl border border-border/70 bg-muted px-2.5 text-foreground"
             />
           </label>
           <button
@@ -704,43 +741,45 @@ function MapPage() {
             <button
               type="button"
               onClick={() => setWin(null)}
-              className="min-h-11 px-3 rounded-full bg-white/10 font-semibold"
+              className="min-h-11 px-3 rounded-full bg-muted font-semibold"
             >
               Clear
             </button>
           )}
         </form>
         {!lengthOk && (
-          <p className="mt-1 text-xs text-white/80">
+          <p className="mt-1 text-xs text-muted-foreground">
             Length must be {lim.min}–{lim.max} {UNIT_LABEL[rate]}
             {rate === "hourly" ? " in half-hour steps" : ""}.
           </p>
         )}
-        {!arriveCheck.ok && <p className="mt-1 text-xs text-white/80">{arriveCheck.message}</p>}
+        {!arriveCheck.ok && (
+          <p className="mt-1 text-xs text-muted-foreground">{arriveCheck.message}</p>
+        )}
         {win && search.isError && (
           <div role="alert" className="mt-2 flex items-center gap-2 text-xs">
             <span>{(search.error as Error)?.message || "Search failed."}</span>
             <button
               onClick={() => search.refetch()}
-              className="min-h-11 px-3 rounded-full bg-white/10 font-semibold"
+              className="min-h-11 px-3 rounded-full bg-muted font-semibold"
             >
               Retry
             </button>
           </div>
         )}
 
-        <div className="flex items-center gap-2 mt-4">
-          <div className="flex-1 flex bg-white/10 rounded-full p-1 lg:hidden">
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <div className="flex min-w-[8.5rem] flex-1 rounded-full bg-muted p-1 lg:hidden">
             <button
               onClick={() => setView("map")}
-              className={`flex-1 flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold transition ${view === "map" ? "bg-primary text-primary-foreground" : "text-white/70"}`}
+              className={`flex min-h-9 flex-1 items-center justify-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition ${view === "map" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
             >
               <MapPin className="w-3.5 h-3.5" />
               Map
             </button>
             <button
               onClick={() => setView("list")}
-              className={`flex-1 flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold transition ${view === "list" ? "bg-primary text-primary-foreground" : "text-white/70"}`}
+              className={`flex min-h-9 flex-1 items-center justify-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition ${view === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
             >
               <ListIcon className="w-3.5 h-3.5" />
               List
@@ -748,7 +787,8 @@ function MapPage() {
           </div>
           <button
             onClick={() => setShowFilters(!showFilters)}
-            className={`flex items-center gap-1 px-3 py-2 rounded-full text-xs font-semibold ${showFilters ? "bg-primary text-primary-foreground" : "bg-white/10"}`}
+            aria-expanded={showFilters}
+            className={`flex min-h-11 items-center gap-1 rounded-full px-3.5 text-xs font-semibold ${showFilters ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}
           >
             <Filter className="w-3.5 h-3.5" />
             Filter
@@ -757,20 +797,54 @@ function MapPage() {
             onClick={() => locate(true)}
             aria-label="My location"
             title="My location"
-            className="w-11 h-11 grid place-items-center rounded-full bg-white/10 shrink-0"
+            className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-muted text-foreground"
           >
             <LocateFixed className="w-4 h-4" />
           </button>
-          <ThemeQuickToggle className="bg-white/10 text-white shrink-0" />
+          {show3DToggle && (
+            <div
+              role="group"
+              aria-label="Map view"
+              className="flex rounded-full bg-muted p-1 text-xs font-bold text-foreground"
+            >
+              <button
+                aria-pressed={!open3D}
+                onClick={() => setOpen3D(false)}
+                className={`min-h-11 min-w-11 rounded-full px-3 ${!open3D ? "bg-primary text-primary-foreground" : ""}`}
+              >
+                2D
+              </button>
+              <button
+                aria-pressed={open3D}
+                onClick={start3D}
+                className={`min-h-11 min-w-11 rounded-full px-3 ${open3D ? "bg-primary text-primary-foreground" : ""}`}
+              >
+                3D
+              </button>
+            </div>
+          )}
         </div>
+
+        {showAreaPill && (
+          <div className="mt-3 flex justify-center">
+            <button
+              onClick={searchThisArea}
+              disabled={search.isFetching}
+              className="flex min-h-11 items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-bold text-primary-foreground shadow-lg disabled:opacity-60"
+            >
+              <Search className="w-3.5 h-3.5" />
+              {search.isFetching ? "Searching…" : "Search this area"}
+            </button>
+          </div>
+        )}
 
         {showFilters && (
           <div
             aria-live="polite"
-            className="mt-4 space-y-3 text-xs animate-in fade-in slide-in-from-top-2 duration-200 lg:grid lg:grid-cols-2 lg:gap-x-8 lg:gap-y-4 lg:space-y-0 xl:grid-cols-3"
+            className="mt-4 max-h-[55dvh] space-y-3 overflow-y-auto pr-1 text-xs animate-in fade-in slide-in-from-top-2 duration-200 lg:grid lg:max-h-none lg:grid-cols-2 lg:gap-x-8 lg:gap-y-4 lg:space-y-0 lg:overflow-visible lg:pr-0 xl:grid-cols-3"
           >
             {locNotice && (
-              <p role="status" className="text-xs text-white/80 lg:col-span-full">
+              <p role="status" className="text-xs text-muted-foreground lg:col-span-full">
                 {locNotice}
               </p>
             )}
@@ -779,7 +853,7 @@ function MapPage() {
               {SORT_TABS.find((t) => t.mode === sortMode)?.label ?? "Best match"}.
             </p>
             <div>
-              <div className="text-white/60 font-semibold uppercase text-[10px] mb-1.5">
+              <div className="text-muted-foreground font-semibold uppercase text-[10px] mb-1.5">
                 Vehicle
               </div>
               <div className="flex gap-1.5 flex-wrap">
@@ -787,7 +861,7 @@ function MapPage() {
                   <button
                     key={v}
                     onClick={() => setVehicle(v)}
-                    className={`px-3 py-1.5 rounded-full capitalize font-semibold ${vehicle === v ? "bg-primary text-primary-foreground" : "bg-white/10"}`}
+                    className={`px-3 py-1.5 rounded-full capitalize font-semibold ${vehicle === v ? "bg-primary text-primary-foreground" : "bg-muted"}`}
                   >
                     {v} ({counts.vehicles[v] ?? 0})
                   </button>
@@ -795,13 +869,15 @@ function MapPage() {
               </div>
             </div>
             <div>
-              <div className="text-white/60 font-semibold uppercase text-[10px] mb-1.5">Rate</div>
+              <div className="text-muted-foreground font-semibold uppercase text-[10px] mb-1.5">
+                Rate
+              </div>
               <div className="flex gap-1.5">
                 {(["hourly", "daily", "monthly"] as const).map((r) => (
                   <button
                     key={r}
                     onClick={() => setRate(r)}
-                    className={`px-3 py-1.5 rounded-full capitalize font-semibold ${rate === r ? "bg-primary text-primary-foreground" : "bg-white/10"}`}
+                    className={`px-3 py-1.5 rounded-full capitalize font-semibold ${rate === r ? "bg-primary text-primary-foreground" : "bg-muted"}`}
                   >
                     {r} ({counts.rates[r] ?? 0})
                   </button>
@@ -809,7 +885,7 @@ function MapPage() {
               </div>
             </div>
             <div>
-              <div className="text-white/60 font-semibold uppercase text-[10px] mb-1.5">
+              <div className="text-muted-foreground font-semibold uppercase text-[10px] mb-1.5">
                 Space type
               </div>
               <div className="flex gap-1.5 flex-wrap">
@@ -826,7 +902,7 @@ function MapPage() {
                           return next;
                         })
                       }
-                      className={`px-3 py-1.5 rounded-full font-semibold ${on ? "bg-primary text-primary-foreground" : "bg-white/10"}`}
+                      className={`px-3 py-1.5 rounded-full font-semibold ${on ? "bg-primary text-primary-foreground" : "bg-muted"}`}
                     >
                       {SLOT_TYPE_LABELS[k]} ({counts.slotTypes[k] ?? 0})
                     </button>
@@ -835,7 +911,7 @@ function MapPage() {
               </div>
             </div>
             <div>
-              <div className="text-white/60 font-semibold uppercase text-[10px] mb-1.5">
+              <div className="text-muted-foreground font-semibold uppercase text-[10px] mb-1.5">
                 Amenities
               </div>
               <div className="flex gap-1.5 flex-wrap">
@@ -852,7 +928,7 @@ function MapPage() {
                           return next;
                         })
                       }
-                      className={`flex items-center gap-1 px-3 py-1.5 rounded-full font-semibold ${on ? "bg-primary text-primary-foreground" : "bg-white/10"}`}
+                      className={`flex items-center gap-1 px-3 py-1.5 rounded-full font-semibold ${on ? "bg-primary text-primary-foreground" : "bg-muted"}`}
                     >
                       <a.icon className="w-3 h-3" />
                       {a.label} ({counts.amenities[a.key] ?? 0})
@@ -862,7 +938,7 @@ function MapPage() {
               </div>
             </div>
             <label className="block lg:col-span-full">
-              <div className="flex justify-between text-white/60 font-semibold uppercase text-[10px] mb-1">
+              <div className="flex justify-between text-muted-foreground font-semibold uppercase text-[10px] mb-1">
                 <span>Max price</span>
                 <span className="text-primary">₹{maxPrice}</span>
               </div>
@@ -879,50 +955,30 @@ function MapPage() {
             </label>
           </div>
         )}
+
+        {truncated && (
+          <p
+            role="status"
+            className="mt-3 rounded-xl border border-border/60 bg-muted px-3 py-2 text-xs font-semibold text-muted-foreground"
+          >
+            Showing the nearest {SEARCH_RESULT_CAP} — narrow your search
+          </p>
+        )}
       </div>
 
-      {truncated && (
-        <p role="status" className="bg-muted px-4 py-2 text-xs font-semibold text-muted-foreground">
-          Showing the nearest {SEARCH_RESULT_CAP} — narrow your search
-        </p>
-      )}
-
-      <div className="flex flex-1 flex-col lg:min-h-0 lg:flex-row">
+      <div className="contents lg:flex lg:min-h-0 lg:flex-1 lg:flex-row">
+        {/*
+          No z-index on the map section: it is positioned only so it fills the page behind
+          the floating header. Omitting z-0 avoids trapping the fixed 3D dialog in a
+          stacking context below the header and bottom tabs.
+        */}
         <div
-          className={`relative flex-1 min-h-[60vh] lg:h-full lg:min-h-0 lg:w-2/3 ${view === "map" ? "block" : "hidden"} lg:block`}
+          className={`${
+            view === "map"
+              ? "absolute inset-0 lg:relative lg:inset-auto lg:block"
+              : "hidden lg:relative lg:block"
+          } lg:h-full lg:min-h-0 lg:w-2/3 lg:shrink-0`}
         >
-          {show3DToggle && (
-            <div
-              role="group"
-              aria-label="Map view"
-              className="absolute top-3 right-3 z-10 flex rounded-full bg-card/95 shadow p-1 text-xs font-bold"
-            >
-              <button
-                aria-pressed={!open3D}
-                onClick={() => setOpen3D(false)}
-                className={`min-h-11 min-w-11 px-3 rounded-full ${!open3D ? "bg-primary text-primary-foreground" : ""}`}
-              >
-                2D
-              </button>
-              <button
-                aria-pressed={open3D}
-                onClick={start3D}
-                className={`min-h-11 min-w-11 px-3 rounded-full ${open3D ? "bg-primary text-primary-foreground" : ""}`}
-              >
-                3D
-              </button>
-            </div>
-          )}
-          {showAreaPill && (
-            <button
-              onClick={searchThisArea}
-              disabled={search.isFetching}
-              className="absolute top-[4.5rem] left-1/2 -translate-x-1/2 z-20 flex min-h-11 items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-bold text-primary-foreground shadow-lg disabled:opacity-60"
-            >
-              <Search className="w-3.5 h-3.5" />
-              {search.isFetching ? "Searching…" : "Search this area"}
-            </button>
-          )}
           {open3D && (
             <Suspense fallback={null}>
               <Map3DDialog
@@ -970,16 +1026,18 @@ function MapPage() {
               slot={selectedSlot}
               walk={walkFor(selectedSlot)}
               priceText={priceFor(selectedSlot)}
-              statusText={
-                windowPrices?.get(selectedSlot.id)?.available ? "Free for your time" : null
-              }
+              statusText={selectedStatus}
               onOpen={() => openSlot(selectedSlot.id)}
               onClose={() => setSelectedSlotId(null)}
             />
           )}
         </div>
         <div
-          className={`${view === "list" ? "block" : "hidden"} space-y-3 px-4 py-4 lg:block lg:h-full lg:w-1/3 lg:overflow-y-auto lg:border-l lg:border-border lg:px-5 lg:py-5`}
+          className={`${
+            view === "list"
+              ? "relative z-10 flex-1 px-4 pb-8 pt-4 lg:relative lg:z-auto lg:block"
+              : "hidden lg:relative lg:block"
+          } space-y-3 lg:h-full lg:w-1/3 lg:overflow-y-auto lg:border-l lg:border-border/60 lg:px-5 lg:py-5`}
         >
           <div role="group" aria-label="Sort results" className="flex flex-wrap gap-1.5">
             {SORT_TABS.map((tab) => (
@@ -1095,7 +1153,10 @@ function SlotCard({
   const windowMode = windowResult !== undefined;
   // No result for this slot means "not in this area's list", not "unavailable".
   const unknown = windowMode && windowResult == null;
-  const full = windowMode ? !unknown && !windowResult!.available : slot.status === "full";
+  // Without a window, open means the host's explicit open flag AND the listing not hidden
+  // (status alone is not enough; is_available=false is filtered out of the map already).
+  const hostOpen = slot.status === "open" && slot.is_available !== false;
+  const full = windowMode ? !unknown && !windowResult!.available : !hostOpen;
   const reasonText = windowMode ? (windowResult ? REASON_TEXT[windowResult.reason] : null) : null;
   return (
     <div
@@ -1146,8 +1207,8 @@ function SlotCard({
             </div>
           )}
           {!full && !unknown && (
-            <div className="absolute top-2 left-2 flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/95 text-[10px] font-bold">
-              <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" />
+            <div className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-full bg-success px-2.5 py-1 text-[10px] font-black tracking-wider text-success-foreground">
+              <span className="h-1.5 w-1.5 rounded-full bg-success-foreground" />
               OPEN
             </div>
           )}
@@ -1164,7 +1225,7 @@ function SlotCard({
             </div>
             {slot.rating > 0 && (
               <div className="chip">
-                <span className="text-primary">★</span>
+                <span className="text-accent">★</span>
                 {slot.rating.toFixed(1)}
               </div>
             )}
@@ -1189,10 +1250,12 @@ function SlotCard({
       <button
         onClick={onFav}
         aria-label={favorited ? "Remove from saved" : "Save spot"}
-        className="absolute top-3 right-14 w-9 h-9 rounded-full bg-white/95 grid place-items-center shadow"
+        className="absolute top-3 right-14 grid h-9 w-9 place-items-center rounded-full bg-card/95 text-foreground shadow-lg ring-1 ring-border/60 backdrop-blur"
         style={{ position: "absolute" }}
       >
-        <Heart className={`w-4 h-4 ${favorited ? "fill-primary text-primary" : "text-black"}`} />
+        <Heart
+          className={`h-4 w-4 ${favorited ? "fill-primary text-primary" : "text-foreground"}`}
+        />
       </button>
     </div>
   );

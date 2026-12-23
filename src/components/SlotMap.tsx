@@ -9,6 +9,7 @@ import {
   pinStatus,
   pricePinIcon,
   resetGoogleMapsLoader,
+  type PinPalette,
   type RateKind,
 } from "@/lib/google-maps";
 import { useTheme } from "next-themes";
@@ -22,6 +23,27 @@ import { WINDOW_OUTSIDE_LABEL, type LatLng } from "@/lib/map-helpers";
 
 /** Camera moves we make ourselves (initial center, destination select, pin focus). */
 const PROGRAMMATIC_MOVE_MS = 600;
+
+/**
+ * Pins are SVG data URLs, so they need resolved colours. `pinPalette()` reads the root
+ * document, which is wrong when the page forces dark with a scoped `.dark` wrapper (the
+ * /map shell). Read the same token names from the nearest `.dark` ancestor instead; when
+ * there is none (/park in light mode), the caller falls back to the root palette.
+ */
+function paletteFromElement(element: Element | null): PinPalette | null {
+  if (!element) return null;
+  const read = (name: string, fallback: string) =>
+    getComputedStyle(element).getPropertyValue(name).trim() || fallback;
+  return {
+    available: read("--success", "CanvasText"),
+    taken: read("--destructive", "CanvasText"),
+    outside: read("--muted-foreground", "GrayText"),
+    selected: read("--primary", "Highlight"),
+    ev: read("--accent", "Highlight"),
+    ink: read("--foreground", "CanvasText"),
+    text: read("--success-foreground", "Canvas"),
+  };
+}
 
 export type MapViewport = { lat: number; lng: number };
 
@@ -112,10 +134,18 @@ export default function SlotMap({
     suppressIdleUntil.current = Date.now() + PROGRAMMATIC_MOVE_MS;
   };
   const { resolvedTheme } = useTheme();
-  const isDark = resolvedTheme === "dark";
+  const [scopedDark, setScopedDark] = useState(false);
+  // effectiveDark covers both the app theme (<html class="dark">) and a page-scoped
+  // `.dark` wrapper such as the forced-dark /map shell. next-themes only sees the former.
+  const isDark = resolvedTheme === "dark" || scopedDark;
+  const darkScope = mapEl.current?.closest(".dark") ?? null;
   // One computed-style pass per render, not one per pin. The marker effect depends on
-  // isDark, so a Day/Night switch rebuilds the pins with fresh token values.
-  const palette = pinPalette();
+  // isDark, so a Day/Night switch (or the scoped wrapper) rebuilds pins with fresh tokens.
+  const palette = paletteFromElement(darkScope) ?? pinPalette();
+
+  useEffect(() => {
+    setScopedDark(Boolean(mapEl.current?.closest(".dark")));
+  }, []);
 
   useEffect(() => onGoogleMapsAuthFailure(() => setLoadError("auth")), []);
 
@@ -126,11 +156,14 @@ export default function SlotMap({
       .then((g) => {
         if (cancelled || !mapEl.current) return;
         const c = centerRef.current;
+        // Read the DOM directly here (an effect may run before scopedDark state commits):
+        // the nearest `.dark` ancestor is either the forced-dark page wrapper or <html>.
+        const effectiveDark = resolvedTheme === "dark" || Boolean(mapEl.current.closest(".dark"));
         markProgrammaticMove();
         mapRef.current = new g.maps.Map(mapEl.current, {
           center: { lat: c[0], lng: c[1] },
           zoom: 14,
-          styles: mapStyleFor(document.documentElement.classList.contains("dark")),
+          styles: mapStyleFor(effectiveDark),
           disableDefaultUI: true,
           zoomControl: true,
           gestureHandling: "greedy",
@@ -164,7 +197,7 @@ export default function SlotMap({
         if (placeEl.current) {
           void attachPlaceAutocomplete(g, placeEl.current, {
             placeholder: "Search a destination",
-            dark: isDark,
+            dark: effectiveDark,
             noClearButton: true,
             onPick: (pick) => {
               // A typed destination moves the camera on purpose: suppress the idle echo.
@@ -455,7 +488,7 @@ export default function SlotMap({
           </div>
         </div>
       )}
-      <div className="absolute top-3 left-3 right-3 z-10">
+      <div className="absolute top-3 left-3 right-3 z-30">
         <div ref={placeEl} className="w-full [&_gmp-place-autocomplete]:w-full" />
       </div>
     </div>

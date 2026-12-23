@@ -7,7 +7,7 @@ import type { Profile } from "@/lib/queries";
  * drift between breakpoints.
  */
 const DRIVER_NAV = [
-  { to: "/map", icon: Map, label: "Map" },
+  { to: "/map", icon: Map, label: "Explore" },
   { to: "/reservations", icon: Calendar, label: "Bookings" },
   { to: "/profile", icon: User, label: "Profile" },
 ] as const;
