@@ -36,5 +36,6 @@ dist-ssr
 /playwright-report/
 .aider*
 .env
-
+.env.*
+!.env.example
 .rea-spothero/
