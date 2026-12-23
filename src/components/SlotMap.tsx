@@ -159,13 +159,16 @@ export default function SlotMap({
         // Read the DOM directly here (an effect may run before scopedDark state commits):
         // the nearest `.dark` ancestor is either the forced-dark page wrapper or <html>.
         const effectiveDark = resolvedTheme === "dark" || Boolean(mapEl.current.closest(".dark"));
+        // The white Zoom +/- buttons read wrong on the dark phone layout; mobile keeps
+        // pinch zoom, desktop keeps the control (synced across the lg breakpoint below).
+        const desktopLayout = window.matchMedia("(min-width: 64rem)").matches;
         markProgrammaticMove();
         mapRef.current = new g.maps.Map(mapEl.current, {
           center: { lat: c[0], lng: c[1] },
           zoom: 14,
           styles: mapStyleFor(effectiveDark),
           disableDefaultUI: true,
-          zoomControl: true,
+          zoomControl: desktopLayout,
           gestureHandling: "greedy",
           clickableIcons: false,
         });
@@ -244,6 +247,17 @@ export default function SlotMap({
     }
   }, [isDark, ready]);
 
+  // Keep the Zoom +/- buttons in step with the lg breakpoint: hidden on phones/tablets
+  // (pinch zoom still works), shown on desktop. Visual option only — no loader changes.
+  useEffect(() => {
+    if (!ready || !mapRef.current) return;
+    const desktop = window.matchMedia("(min-width: 64rem)");
+    const syncZoomControl = () => mapRef.current?.setOptions({ zoomControl: desktop.matches });
+    syncZoomControl();
+    desktop.addEventListener("change", syncZoomControl);
+    return () => desktop.removeEventListener("change", syncZoomControl);
+  }, [ready]);
+
   // Destination pin is derived from the prop, never from the pick event, so a parent
   // `destination = null` both removes the pin and empties the widget's own input.
   useEffect(() => {
@@ -321,7 +335,15 @@ export default function SlotMap({
     const bounds = new g.maps.LatLngBounds();
     bounds.extend(fitRequest.anchor);
     for (const point of fitRequest.points) bounds.extend(point);
-    mapRef.current.fitBounds(bounds, { top: 80, right: 32, bottom: 80, left: 32 });
+    // On the mobile /map shell the result pins must stay below the floating search card.
+    // Only the page-scoped `.dark` wrapper counts (not <html class="dark"> or /park);
+    // desktop and /park keep the original 80px top padding.
+    const darkScope = mapEl.current?.closest(".dark") ?? null;
+    const mobileScopedShell =
+      Boolean(darkScope && darkScope !== document.documentElement) &&
+      window.matchMedia("(max-width: 1023.98px)").matches;
+    const topPadding = mobileScopedShell ? 280 : 80;
+    mapRef.current.fitBounds(bounds, { top: topPadding, right: 32, bottom: 80, left: 32 });
   }, [fitRequest, ready]);
 
   /**
