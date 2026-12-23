@@ -4,6 +4,19 @@ import { buildDirectionsUrl } from "@/lib/map-helpers";
 import { VerifiedHostBadge } from "@/components/VerifiedHostBadge";
 
 /**
+ * The short walk ETA for the Directions link, parsed from the existing walk label
+ * ("~400m - about 5 min walk to Phoenix Mall" → "~5 min walk"). Labels for distances past
+ * the walking range ("~1.5 km to …") have no minutes, and /park passes walk = null, so both
+ * return null → plain "Directions". No routing API or new data is involved.
+ */
+export function walkEtaFromWalkLabel(walk: string | null | undefined): string | null {
+  if (!walk) return null;
+  const match = walk.match(/about (\d+) min walk/);
+  if (!match || Number(match[1]) < 1) return null;
+  return `~${match[1]} min walk`;
+}
+
+/**
  * The selected-space sheet that slides up over the map.
  *
  * Presentational and deliberately physics-free: a CSS keyframe animates it in, and the
@@ -42,6 +55,7 @@ export function MapSlotSheet({
   className,
 }: MapSlotSheetProps) {
   const directionsUrl = buildDirectionsUrl(slot.lat, slot.lng, slot.name);
+  const walkEta = walkEtaFromWalkLabel(walk);
   // Only a real availability verdict earns the green pill; reasons stay neutral.
   const isOpenStatus = statusText === "Free for your time" || statusText === "Open";
   const reasonStatus = statusText && !isOpenStatus ? statusText : null;
@@ -124,11 +138,13 @@ export function MapSlotSheet({
               href={directionsUrl}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label={`Directions to ${slot.name}`}
-              className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-2xl border border-border bg-muted/60 py-3 text-sm font-semibold text-foreground"
+              aria-label={
+                walkEta ? `Directions to ${slot.name} · ${walkEta}` : `Directions to ${slot.name}`
+              }
+              className={`flex min-h-11 ${walkEta ? "flex-[1.7]" : "flex-1"} items-center justify-center gap-1.5 rounded-2xl border border-border bg-muted/60 py-3 text-sm font-semibold text-foreground`}
             >
-              <Navigation className="h-4 w-4" aria-hidden />
-              Directions
+              <Navigation className="h-4 w-4 shrink-0" aria-hidden />
+              <span>Directions{walkEta ? ` · ${walkEta}` : ""}</span>
             </a>
           )}
           <button

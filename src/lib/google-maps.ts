@@ -173,21 +173,38 @@ export function pinGlyphPath(status: PinStatus): string {
   return "M8 15 h8";
 }
 
-/** Price bubble with a status glyph, an optional EV badge and a selected ring. */
+/** Height of the selected pin's two-line bubble (price on top, "/unit · name" below). */
+export const SELECTED_PIN_HEIGHT = 58;
+
+/** Longest second line (in characters) the selected SVG bubble will draw before ellipsis. */
+const SELECTED_SUB_MAX_CHARS = 26;
+
+/**
+ * Price bubble with a status glyph, an optional EV badge and a selected ring.
+ *
+ * Unselected pins (and legacy selected callers without `subLabel`, e.g. /park) keep the
+ * original single-line geometry. When a selected pin gets `subLabel`, it grows into a
+ * two-line bubble (price, then "/hr · name") with an indigo (palette.selected) glow built
+ * from an SVG drop-shadow plus a soft halo ring — all colours come from the resolved
+ * palette, never hard-coded hex.
+ */
 export function pricePinIcon(
   status: PinStatus,
   label: string,
   palette: PinPalette,
-  opts: { selected?: boolean; ev?: boolean } = {},
+  opts: { selected?: boolean; ev?: boolean; subLabel?: string } = {},
 ) {
   const fill = palette[status];
-  const stroke = opts.selected ? palette.selected : palette.ink;
-  const strokeWidth = opts.selected ? 3 : 2;
   const safeLabel = label.replace(/[<&>]/g, "");
   const badge = opts.ev ? 16 : 0;
-  const w = Math.max(52, 24 + safeLabel.length * 8 + badge);
-  const textX = 14 + (w - 14 - badge) / 2;
-  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='38' viewBox='0 0 ${w} 38'>
+  const twoLine = Boolean(opts.selected && opts.subLabel != null);
+
+  if (!twoLine) {
+    const stroke = opts.selected ? palette.selected : palette.ink;
+    const strokeWidth = opts.selected ? 3 : 2;
+    const w = Math.max(52, 24 + safeLabel.length * 8 + badge);
+    const textX = 14 + (w - 14 - badge) / 2;
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='38' viewBox='0 0 ${w} 38'>
     <rect x='1' y='1' width='${w - 2}' height='26' rx='13' fill='${fill}' stroke='${stroke}' stroke-width='${strokeWidth}'/>
     <path d='M${w / 2 - 6} 26 L${w / 2} 36 L${w / 2 + 6} 26 z' fill='${fill}' stroke='${stroke}' stroke-width='${strokeWidth}' stroke-linejoin='round'/>
     <rect x='${w / 2 - 5}' y='22' width='10' height='5' fill='${fill}'/>
@@ -199,7 +216,55 @@ export function pricePinIcon(
         : ""
     }
   </svg>`;
-  return { url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`, width: w };
+    return {
+      url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
+      width: w,
+      height: 38,
+    };
+  }
+
+  // Selected two-line bubble. A 6px canvas margin leaves room for the glow around the
+  // bubble; the arrow tip stays at (w/2, height - 2) so SlotMap's anchor math is shared.
+  const safeSub = (opts.subLabel ?? "").replace(/[<&>]/g, "");
+  // Truncate on code points so an emoji name can never be split into a lone surrogate.
+  const subChars = Array.from(safeSub);
+  const subText =
+    subChars.length > SELECTED_SUB_MAX_CHARS
+      ? `${subChars.slice(0, SELECTED_SUB_MAX_CHARS - 1).join("")}…`
+      : safeSub;
+  const contentWidth = Math.max(safeLabel.length * 8.2, Array.from(subText).length * 6.6);
+  const w = Math.max(112, Math.ceil(28 + contentWidth));
+  const h = SELECTED_PIN_HEIGHT;
+  const tipY = h - 2;
+  const bubbleBottom = tipY - 9;
+  const bubbleTop = 6;
+  const bubbleHeight = bubbleBottom - bubbleTop;
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}' viewBox='0 0 ${w} ${h}'>
+    <defs>
+      <filter id='pinGlow' x='-25%' y='-25%' width='150%' height='150%'>
+        <feDropShadow dx='0' dy='0' stdDeviation='3' flood-color='${palette.selected}' flood-opacity='0.9'/>
+      </filter>
+    </defs>
+    <rect x='2.5' y='2.5' width='${w - 5}' height='${bubbleHeight + 5}' rx='16' fill='none' stroke='${palette.selected}' stroke-width='4' stroke-opacity='0.24'/>
+    <g filter='url(#pinGlow)'>
+      <rect x='6' y='${bubbleTop}' width='${w - 12}' height='${bubbleHeight}' rx='14' fill='${fill}' stroke='${palette.selected}' stroke-width='3'/>
+      <path d='M${w / 2 - 7} ${bubbleBottom} L${w / 2} ${tipY} L${w / 2 + 7} ${bubbleBottom} z' fill='${fill}' stroke='${palette.selected}' stroke-width='3' stroke-linejoin='round'/>
+      <rect x='${w / 2 - 6}' y='${bubbleBottom - 3}' width='12' height='5' fill='${fill}'/>
+    </g>
+    <path d='${pinGlyphPath(status)}' fill='none' stroke='${palette.text}' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/>
+    <text x='${w / 2}' y='24' text-anchor='middle' font-family='Arial,sans-serif' font-size='14' font-weight='800' fill='${palette.text}'>${safeLabel}</text>
+    <text x='${w / 2}' y='39.5' text-anchor='middle' font-family='Arial,sans-serif' font-size='11' font-weight='700' fill='${palette.text}'>${subText}</text>
+    ${
+      opts.ev
+        ? `<circle cx='${w - 16}' cy='16' r='8' fill='${palette.ev}'/><path d='M${w - 18} 12 l-3.5 5.5 h3.5 l-2 5.5 l5.5 -6.5 h-3.5 z' fill='${palette.ink}'/>`
+        : ""
+    }
+  </svg>`;
+  return {
+    url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
+    width: w,
+    height: h,
+  };
 }
 
 /* -------------------------------------------------- pure helpers for the map screen */
