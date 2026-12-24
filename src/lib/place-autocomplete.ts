@@ -63,8 +63,10 @@ export async function attachPlaceAutocomplete(
     // The host element exposes background-color, color and color-scheme; everything inside
     // the shadow root is Google-owned. These two lines are the entire theme surface.
     element.style.setProperty("width", "100%");
-    element.style.setProperty("background-color", "var(--color-card)");
-    element.style.setProperty("color", "var(--color-card-foreground)");
+    // Semantic tokens so the host follows a scoped dark shell (/map) and app dark theme;
+    // the inline `--color-*` aliases resolve to the light :root values.
+    element.style.setProperty("background-color", "var(--card)");
+    element.style.setProperty("color", "var(--card-foreground)");
     applyPlaceAutocompleteTheme(element, options.dark);
 
     element.addEventListener("gmp-select", (event) => {

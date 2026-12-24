@@ -13,6 +13,8 @@ import {
   useLotOccupancy,
   useProfile,
   useSlotsPrivate,
+  useMyReservations,
+  reviewsQuery,
   type Slot,
 } from "@/lib/queries";
 import { isMap3DEnabledHere, canUse3D } from "@/lib/map3d-support";
@@ -22,19 +24,18 @@ import { demandFromOccupancy, occupancyPercent, type DemandLevel } from "@/lib/p
 import { DemandBadge } from "@/components/PriceBreakdownCard";
 import { ClientOnly } from "@/components/ClientOnly";
 import { MapSlotSheet } from "@/components/MapSlotSheet";
+import { MapFilterChips } from "@/components/map/MapFilterChips";
+import { MapDetailsPanel } from "@/components/map/MapDetailsPanel";
 import {
+  CalendarDays,
+  ChevronDown,
   MapPin,
   List as ListIcon,
   Filter,
   Heart,
-  Navigation2,
   LocateFixed,
   Search,
-  Clock,
-  ArrowDownWideNarrow,
-  Shield,
-  Zap,
-  type LucideIcon,
+  X,
 } from "lucide-react";
 import { priceSliderRange } from "@/lib/google-maps";
 import {
@@ -68,11 +69,29 @@ import {
   readRecentPlaces,
   type RecentPlace,
 } from "@/lib/recent-places";
+import {
+  formatArriveSummary,
+  formatDateSummary,
+  formatDurationLabel,
+  localInput,
+  recentBookingLabelFor,
+} from "@/lib/map-discovery";
+import {
+  buildMapSearchParams,
+  defaultLengthForRate,
+  initialStateFromSearch,
+  mapSearchKey,
+  parseMapSearch,
+  type MapDiscoveryUrlState,
+  type MapUrlSearch,
+  type MapWindowQuery,
+} from "@/lib/map-discovery-url";
 
 const SlotMap = lazy(() => import("@/components/SlotMap"));
 const Map3DDialog = lazy(() => import("@/components/Map3DDialog"));
 
 export const Route = createFileRoute("/_authenticated/map")({
+  validateSearch: (search: Record<string, unknown>): MapUrlSearch => parseMapSearch(search),
   component: MapPage,
   errorComponent: RouteError,
   notFoundComponent: RouteNotFound,
@@ -89,55 +108,19 @@ const LIST_SCROLL_INSET = 20;
 /** Header/card resize → re-fit debounce on the mobile map. */
 const FIT_PADDING_DEBOUNCE_MS = 150;
 
+/**
+ * Mobile sheet sizing. The sheet never rises into the search header; when there is room it
+ * also reserves the A3 pin band (selected bubble 58px + 8px margins) below the header so
+ * sheet-aware pan always has a comfortable place for the selected pin. Tall content scrolls
+ * inside the sheet; Directions/Book now stay in the fixed footer.
+ */
+const SHEET_MIN_USABLE_PX = 214;
+const SHEET_PIN_BAND_PX = 58 + 16;
+
 const SORT_TABS: { mode: MapSortMode; label: string }[] = [
   { mode: "best", label: "Best match" },
   { mode: "price", label: "Cheapest" },
   { mode: "distance", label: "Closest" },
-];
-
-/**
- * Quick-filter chips. Every chip maps onto the existing filter/sort state (no separate chip
- * state): Open Now and ★ 4.5+ are extra filter fields, Covered/EV are the panel's own
- * amenity/space-type toggles, and Lowest Price only flips the existing sort mode.
- * "Instant Book" is deliberately absent — there is no instant-book flow, and the Entry
- * pass needs a booking/pass context the map does not load.
- */
-const QUICK_CHIPS: {
-  id: QuickChip;
-  label: string;
-  icon?: LucideIcon;
-  /** Active styling; inactive chips share the muted pill treatment. */
-  activeClass: string;
-}[] = [
-  {
-    id: "openNow",
-    label: "Open Now",
-    icon: Clock,
-    activeClass: "bg-success text-success-foreground",
-  },
-  {
-    id: "lowestPrice",
-    label: "Lowest Price",
-    icon: ArrowDownWideNarrow,
-    activeClass: "bg-primary text-primary-foreground",
-  },
-  {
-    id: "covered",
-    label: "Covered",
-    icon: Shield,
-    activeClass: "bg-primary text-primary-foreground",
-  },
-  {
-    id: "ev",
-    label: "EV Charging",
-    icon: Zap,
-    activeClass: "bg-primary text-primary-foreground",
-  },
-  {
-    id: "rating45",
-    label: "★ 4.5+",
-    activeClass: "bg-primary text-primary-foreground",
-  },
 ];
 
 const REASON_TEXT: Record<QuoteReason, string | null> = {
@@ -148,25 +131,31 @@ const REASON_TEXT: Record<QuoteReason, string | null> = {
   past: "Start time has passed",
 };
 const UNIT_LABEL = { hourly: "hours", daily: "days", monthly: "months" } as const;
-const localInput = (ms: number) =>
-  new Date(ms - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-
-type WindowQuery = {
-  startTime: string;
-  duration: number;
-  rateType: "hourly" | "daily" | "monthly";
-  lat: number;
-  lng: number;
-};
+const FALLBACK_ANCHOR: LatLng = { lat: CHENNAI[0], lng: CHENNAI[1] };
 
 function MapPage() {
-  const { data: allSlots = [] } = useSlots();
+  // URL search is validated once by the route; the first render seeds all persisted state
+  // from it, and later URL changes (Back/Forward) are applied by the sync effect below.
+  const urlSearch = Route.useSearch();
+  const defaultArriveRef = useRef(localInput(Date.now() + 15 * 60000));
+  const initialRef = useRef<MapDiscoveryUrlState | null>(null);
+  if (initialRef.current === null) {
+    initialRef.current = initialStateFromSearch(urlSearch, {
+      defaultArrive: defaultArriveRef.current,
+      fallback: FALLBACK_ANCHOR,
+    });
+  }
+  const initial = initialRef.current;
+
+  const { data: allSlots = [], isLoading: slotsLoading } = useSlots();
   // Hosts can hide a listing with is_available=false; the map must not show it as open
   // (the public /park list already excludes those rows server-side). Filtering happens here
   // so the shared useSlots query stays untouched.
   const slots = useMemo(() => allSlots.filter((s) => s.is_available !== false), [allSlots]);
   const { data: favorites = [] } = useMyFavorites();
   const { data: lots = {} } = useLotOccupancy();
+  // Own reservations only (RLS) — used solely for the genuine "You booked here …" line.
+  const { data: myReservations = [] } = useMyReservations();
 
   const demandFor = (s: Slot): DemandLevel | undefined => {
     const lot = s.lot_id ? lots[s.lot_id] : undefined;
@@ -175,7 +164,7 @@ function MapPage() {
   };
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [view, setView] = useState<"map" | "list">("map");
+  const [view, setView] = useState<"map" | "list">(initial.view);
   const [origin, setOrigin] = useState<[number, number]>(CHENNAI);
   const [located, setLocated] = useState(false);
   const [locNotice, setLocNotice] = useState<string | null>(null);
@@ -183,7 +172,12 @@ function MapPage() {
     lat: number;
     lng: number;
     label: string;
-  } | null>(null);
+  } | null>(initial.destination);
+  const placeMountRef = useRef<HTMLDivElement | null>(null);
+  // Expandable date/time/duration editor and the selected-space sheet (collapsed by default).
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [sheetExpanded, setSheetExpanded] = useState(false);
+  const [sheetMaxHeight, setSheetMaxHeight] = useState<number | null>(null);
   // Recent picks live in localStorage, so they are read after mount: reading during
   // render would diverge between SSR and the browser and warn on hydration.
   const [recents, setRecents] = useState<RecentPlace[]>([]);
@@ -192,14 +186,20 @@ function MapPage() {
   }, []);
   // Camera is deliberately separate from `origin`: a late GPS fix moves the anchor for
   // search but must not yank a map the driver has already panned or aimed at a destination.
-  const [cameraCenter, setCameraCenter] = useState<[number, number]>(CHENNAI);
+  // A deep link starts centred on its destination/window anchor instead of Chennai.
+  const [cameraCenter, setCameraCenter] = useState<[number, number]>(
+    initial.destination
+      ? [initial.destination.lat, initial.destination.lng]
+      : initial.win
+        ? [initial.win.lat, initial.win.lng]
+        : CHENNAI,
+  );
   const [accuracyMeters, setAccuracyMeters] = useState<number | null>(null);
   const [fitRequest, setFitRequest] = useState<{
     id: string;
     anchor: LatLng;
     points: LatLng[];
   } | null>(null);
-  const firstFixRef = useRef(false);
   const searchStartedAtRef = useRef(0);
   const pannedSinceSearchRef = useRef(false);
   const lastFittedWindowRef = useRef<string | null>(null);
@@ -209,31 +209,45 @@ function MapPage() {
   // first measurement; SlotMap falls back to its defaults and defers mobile fits).
   const [fitPadding, setFitPadding] = useState<{ top: number; bottom: number } | null>(null);
   const suppressRateResetRef = useRef(false);
-  const [vehicle, setVehicle] = useState<"all" | "car" | "bike" | "both">("all");
-  const [rate, setRate] = useState<"hourly" | "daily" | "monthly">("hourly");
+  const [vehicle, setVehicle] = useState<"all" | "car" | "bike" | "both">(initial.vehicle);
+  const [rate, setRate] = useState<"hourly" | "daily" | "monthly">(initial.rate);
   // null = no limit chosen yet → the slider sits at the max, hiding nothing.
-  const [maxPriceChoice, setMaxPriceChoice] = useState<number | null>(null);
-  const [amenities, setAmenities] = useState<Set<AmenityKey>>(new Set());
-  const [slotTypes, setSlotTypes] = useState<Set<SlotType>>(new Set());
+  const [maxPriceChoice, setMaxPriceChoice] = useState<number | null>(initial.maxPriceChoice);
+  const [amenities, setAmenities] = useState<Set<AmenityKey>>(
+    () => new Set(initial.amenities as AmenityKey[]),
+  );
+  const [slotTypes, setSlotTypes] = useState<Set<SlotType>>(
+    () => new Set(initial.slotTypes as SlotType[]),
+  );
   // Quick-chip-only filters; Covered/EV and Lowest Price use the existing state above.
-  const [openNow, setOpenNow] = useState(false);
-  const [minRating, setMinRating] = useState<number | null>(null);
+  const [openNow, setOpenNow] = useState(initial.openNow);
+  const [minRating, setMinRating] = useState<number | null>(initial.minRating);
   const [showFilters, setShowFilters] = useState(false);
-  const [sortMode, setSortMode] = useState<MapSortMode>("best");
-  const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
+  const [sortMode, setSortMode] = useState<MapSortMode>(initial.sortMode);
+  const [selectedSlotId, setSelectedSlotId] = useState<string | null>(initial.selectedSlotId);
 
   // Camera and the "search this area" gate. The pill only appears after a real user
   // pan/zoom: pillBaseline is the post-fit camera centre (or the search anchor until a fit
   // settles), and userMovedSinceFit stops the programmatic fit from ever counting as a pan.
   const [viewport, setViewport] = useState<LatLng | null>(null);
-  const [pillBaseline, setPillBaseline] = useState<LatLng | null>(null);
+  const [pillBaseline, setPillBaseline] = useState<LatLng | null>(
+    initial.win ? { lat: initial.win.lat, lng: initial.win.lng } : null,
+  );
   const [userMovedSinceFit, setUserMovedSinceFit] = useState(false);
   const [showAreaPill, setShowAreaPill] = useState(false);
 
   // "When?" time-window search.
-  const [arrive, setArrive] = useState(() => localInput(Date.now() + 15 * 60000));
-  const [length, setLength] = useState(2);
-  const [win, setWin] = useState<WindowQuery | null>(null);
+  const [arrive, setArrive] = useState(initial.arrive);
+  const [length, setLength] = useState(initial.length);
+  const [win, setWin] = useState<MapWindowQuery | null>(initial.win);
+  // Previous rate/window, so URL-restored max-price survives mount and URL apply, while a
+  // normal rate/window change still resets the limit as before.
+  const rateRef = useRef(rate);
+  const winRef = useRef(win);
+  // URL sync bookkeeping: applied = URL state currently reflected in the page; pending =
+  // a replace-navigation we just issued (its echo must not be applied back as "external").
+  const appliedSearchKeyRef = useRef(mapSearchKey(urlSearch));
+  const pendingWriteKeyRef = useRef<string | null>(null);
   const lim = DURATION_LIMITS[rate];
   // Rounded-step comparison; the old `Number.isInteger(x + 1e-9)` was false for every
   // valid value, which permanently disabled Search and showed the "Length must be…" hint.
@@ -252,10 +266,14 @@ function MapPage() {
   useEffect(() => {
     if (suppressRateResetRef.current) {
       suppressRateResetRef.current = false;
+      rateRef.current = rate;
       return;
     }
+    if (rateRef.current === rate) return;
+    rateRef.current = rate;
     setWin(null);
-    setLength(rate === "hourly" ? 2 : 1);
+    setMaxPriceChoice(null);
+    setLength(defaultLengthForRate(rate));
   }, [rate]);
   const results = useMemo(
     () => new Map((search.data ?? []).map((r) => [r.slotId, r])),
@@ -320,8 +338,13 @@ function MapPage() {
   }, [windowActive, results, slots, rate]);
   const maxPrice = maxPriceChoice ?? range.max;
   // A new rate type or a new window changes what "price" means: start from the new max.
-  useEffect(() => setMaxPriceChoice(null), [rate]);
-  useEffect(() => setMaxPriceChoice(null), [win]);
+  // Skipped for the mount state and URL-restored state (refs are updated together), so a
+  // shared link's max-price filter survives loading.
+  useEffect(() => {
+    if (winRef.current === win) return;
+    winRef.current = win;
+    setMaxPriceChoice(null);
+  }, [win]);
 
   const filters: MapFilters = useMemo(
     () => ({
@@ -385,29 +408,70 @@ function MapPage() {
     });
     return sortForMap(items, sortMode).map((i) => i.s);
   }, [filtered, anchor, results, windowActive, sortMode, rate]);
-  // One selected space drives the bottom sheet; it is derived from the same sorted list the
-  // pins use, so a sheet can never show something the map is not displaying.
-  const selectedSlot = useMemo(
-    () => sorted.find((s) => s.id === selectedSlotId) ?? null,
-    [sorted, selectedSlotId],
+  // One selected space drives the mobile sheet and the desktop side panel. It is resolved
+  // from the full visible slot list first, then the filtered/sorted list: a deep link (or a
+  // filter change after selecting a pin) keeps the selected place open even when the active
+  // filters hide it, and shows an explicit "outside your active filters" notice instead of
+  // silently clearing the selection or the filters.
+  const selectedSlot = useMemo(() => {
+    if (!selectedSlotId) return null;
+    return (
+      sorted.find((s) => s.id === selectedSlotId) ??
+      slots.find((s) => s.id === selectedSlotId) ??
+      null
+    );
+  }, [sorted, slots, selectedSlotId]);
+  const selectedOutsideFilters = Boolean(
+    selectedSlot && !sorted.some((s) => s.id === selectedSlot.id),
   );
-  // While the mobile bottom sheet is open, the floating header card shrinks to its context
-  // rows (title + destination summary) so the sheet clears the card; desktop keeps the
-  // full header via the lg: overrides, and closing the sheet restores everything.
-  const compactCard = selectedSlot !== null;
+  // The map still draws the selected pin when filters hide it (and the panel/sheet explains
+  // that it is outside the active filters); all other pins/list rows remain filtered.
+  const mapSlots = useMemo(
+    () => (selectedSlot && selectedOutsideFilters ? [...sorted, selectedSlot] : sorted),
+    [sorted, selectedSlot, selectedOutsideFilters],
+  );
+  // A slot deep-linked from the URL (?slot=…) is centred once when its data arrives, even
+  // when the current filters hide it; ordinary pin taps keep the map where the driver is.
+  const initialSelectionRef = useRef(Boolean(initial.selectedSlotId));
+  useEffect(() => {
+    if (!initialSelectionRef.current || !selectedSlot) return;
+    initialSelectionRef.current = false;
+    setCameraCenter([selectedSlot.lat, selectedSlot.lng]);
+  }, [selectedSlot]);
 
   // Leaving the map (List view) dismisses the sheet instead of resurrecting it later.
   useEffect(() => {
     if (view !== "map") setSelectedSlotId(null);
   }, [view]);
 
-  // A quick chip (or any filter/search) that hides the selected pin also dismisses its
-  // selection, so clearing the filter later cannot pop a stale sheet back open.
+  // A selected-slot link whose slot does not exist (or is hidden/unavailable) is cleared
+  // once the full slot list has loaded. Filters and other URL state are left alone. While
+  // loading, the id and URL are kept so the details can open when the data arrives.
   useEffect(() => {
-    if (selectedSlotId && !sorted.some((s) => s.id === selectedSlotId)) {
+    if (!selectedSlotId || slotsLoading) return;
+    if (!slots.some((s) => s.id === selectedSlotId)) {
+      initialSelectionRef.current = false;
       setSelectedSlotId(null);
+      setSheetExpanded(false);
     }
-  }, [sorted, selectedSlotId]);
+  }, [selectedSlotId, slots, slotsLoading]);
+
+  // Collapse the mobile sheet whenever a different space is selected or it closes.
+  useEffect(() => {
+    setSheetExpanded(false);
+  }, [selectedSlotId]);
+
+  // Reviews for the selected space only (existing per-slot query; RLS allows authenticated
+  // reads). Counts are never added to every marker/card — no backend aggregate here.
+  const selectedReviews = useQuery({
+    ...reviewsQuery(selectedSlot?.id ?? ""),
+    enabled: Boolean(selectedSlot),
+  });
+  const selectedReviewCount =
+    selectedSlot && selectedReviews.data ? selectedReviews.data.length : null;
+  const recentBookingLabel = selectedSlot
+    ? recentBookingLabelFor(myReservations, selectedSlot.id)
+    : null;
 
   const openCount = windowActive
     ? sorted.filter((s) => results.get(s.id)?.available).length
@@ -444,6 +508,30 @@ function MapPage() {
     setMinRating(null);
   }
 
+  /** Open/close the expandable date/time/duration editor (mutually exclusive with filters
+   *  and the selected sheet so the floating header never grows over the sheet). */
+  function toggleEditor() {
+    if (editorOpen) {
+      setEditorOpen(false);
+      return;
+    }
+    setShowFilters(false);
+    setSelectedSlotId(null);
+    setSheetExpanded(false);
+    setEditorOpen(true);
+  }
+
+  /** Filter panel is mutually exclusive with the editor and the selected sheet. */
+  function toggleFilters() {
+    const next = !showFilters;
+    if (next) {
+      setEditorOpen(false);
+      setSelectedSlotId(null);
+      setSheetExpanded(false);
+    }
+    setShowFilters(next);
+  }
+
   /** Toggle one quick chip by patching the existing filter/sort state. */
   function toggleChip(chip: QuickChip) {
     const patch = chipsToFilterPatch(chip, chipStateInput);
@@ -457,12 +545,16 @@ function MapPage() {
   // The server caps the window search; anything past the cap is off the list, not closed.
   const truncated = (search.data?.length ?? 0) === SEARCH_RESULT_CAP;
 
-  function locate(userAsked: boolean) {
+  /**
+   * Location is requested only when the driver explicitly activates "My location" — never
+   * on mount. Permission denial is non-blocking: the message lives in the dismissible
+   * notice under the search bar and manual destination search stays fully usable.
+   */
+  function locate() {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
-      if (userAsked) {
-        setLocNotice("Location isn't available on this device.");
-        toast.error("Location isn't available on this device.");
-      }
+      const message = "Location isn't available on this device.";
+      setLocNotice(message);
+      toast.error(message);
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -473,31 +565,21 @@ function MapPage() {
         setLocated(true);
         setLocNotice(null);
         setAccuracyMeters(Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null);
-        // Recentre only on the first fix or an explicit "My location". A late fix must not
-        // move a map the driver has panned or aimed at a destination.
-        if (!firstFixRef.current || userAsked) {
-          firstFixRef.current = true;
-          setCameraCenter([lat, lng]);
-        }
-        if (userAsked) clearDestination([lat, lng]);
+        // An explicit tap always recentres the map on the fresh fix.
+        setCameraCenter([lat, lng]);
+        clearDestination([lat, lng]);
       },
       (err) => {
         const denied = err.code === err.PERMISSION_DENIED;
         const message = denied
           ? "Location permission is off. Allow it in your browser settings to see spaces near you."
           : "Couldn't get your location. Showing Chennai.";
-        if (userAsked || denied) setLocNotice(message);
-        // The message now lives in the filter panel, so an explicit tap still needs an
-        // immediate answer even when the panel is closed.
-        if (userAsked) toast.error(message);
+        setLocNotice(message);
+        toast.error(message);
       },
       { timeout: 8000 },
     );
   }
-
-  useEffect(() => {
-    locate(false);
-  }, []);
 
   useEffect(() => {
     const channel = supabase
@@ -516,7 +598,7 @@ function MapPage() {
    * the per-user search rate limit, and every call resets the "panned since" flag used by
    * the one-shot fit.
    */
-  function beginSearch(next: WindowQuery) {
+  function beginSearch(next: MapWindowQuery) {
     searchStartedAtRef.current = Date.now();
     pannedSinceSearchRef.current = false;
     // Anchor as a provisional baseline; the fit's own idle replaces it with the fitted
@@ -532,6 +614,11 @@ function MapPage() {
   function clearDestination(point?: [number, number]) {
     if (!destination) return;
     setDestination(null);
+    // Clearing the destination leaves no selected-place context: close the sheet/editor so
+    // the re-search fit runs with the normal header measurement and the full card returns.
+    setEditorOpen(false);
+    setSelectedSlotId(null);
+    setSheetExpanded(false);
     const next = point ?? origin;
     if (win) beginSearch({ ...win, lat: next[0], lng: next[1] });
   }
@@ -539,6 +626,9 @@ function MapPage() {
   /** Pick or clear: update the anchor, then issue exactly one search. */
   function handleDestinationChange(pick: { lat: number; lng: number; label: string }) {
     setDestination(pick);
+    setEditorOpen(false);
+    setSelectedSlotId(null);
+    setSheetExpanded(false);
     // Everyone who picks a destination gets it remembered, whether by typing or by
     // tapping a chip; the two paths are deliberately the same function.
     setRecents(addRecentPlace(pick));
@@ -558,6 +648,9 @@ function MapPage() {
 
   function submitWindow() {
     if (!arriveCheck.ok || !lengthOk) return;
+    // Search is an explicit action: collapse the editor so results, map and sheet get the
+    // compact header back (validation errors already had their chance inside the editor).
+    setEditorOpen(false);
     beginSearch({
       startTime: new Date(Date.parse(arrive)).toISOString(),
       duration: length,
@@ -715,6 +808,181 @@ function MapPage() {
     };
   }, [view, selectedSlotId]);
 
+  /**
+   * URL persistence (validated by the route's validateSearch). State → URL is a debounced
+   * replace navigation of only non-default params, so a clean /map stays clean; URL → state
+   * runs only for external changes (browser Back/Forward, a pasted link), and the echo of
+   * our own replace is ignored. Nothing private ever enters the URL: destination label/coords
+   * chosen by the driver, public slot id, and filter/search state only.
+   */
+  const urlStateForBuild = useMemo<MapDiscoveryUrlState>(
+    () => ({
+      destination,
+      arrive,
+      defaultArrive: defaultArriveRef.current,
+      length,
+      rate,
+      win,
+      vehicle,
+      amenities: [...amenities],
+      slotTypes: [...slotTypes],
+      maxPriceChoice,
+      openNow,
+      minRating,
+      sortMode,
+      view,
+      selectedSlotId,
+    }),
+    [
+      destination,
+      arrive,
+      length,
+      rate,
+      win,
+      vehicle,
+      amenities,
+      slotTypes,
+      maxPriceChoice,
+      openNow,
+      minRating,
+      sortMode,
+      view,
+      selectedSlotId,
+    ],
+  );
+  const builtSearch = useMemo(() => buildMapSearchParams(urlStateForBuild), [urlStateForBuild]);
+  const builtSearchKey = mapSearchKey(builtSearch);
+  const urlSearchKey = mapSearchKey(urlSearch);
+
+  useEffect(() => {
+    if (builtSearchKey === appliedSearchKeyRef.current) return;
+    if (typeof window === "undefined") return;
+    const timer = window.setTimeout(() => {
+      if (builtSearchKey === appliedSearchKeyRef.current) return;
+      appliedSearchKeyRef.current = builtSearchKey;
+      pendingWriteKeyRef.current = builtSearchKey;
+      void navigate({ to: "/map", search: builtSearch, replace: true });
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [builtSearchKey, builtSearch, navigate]);
+
+  useEffect(() => {
+    if (pendingWriteKeyRef.current && urlSearchKey === pendingWriteKeyRef.current) {
+      // Echo of our own replace navigation: the URL already matches the state.
+      pendingWriteKeyRef.current = null;
+      appliedSearchKeyRef.current = urlSearchKey;
+      return;
+    }
+    if (urlSearchKey === appliedSearchKeyRef.current) return;
+    pendingWriteKeyRef.current = null;
+    appliedSearchKeyRef.current = urlSearchKey;
+    const next = initialStateFromSearch(urlSearch, {
+      defaultArrive: defaultArriveRef.current,
+      fallback: FALLBACK_ANCHOR,
+    });
+    // Update refs first so the max-price reset effects don't wipe a URL-restored limit when
+    // the restored rate/window differs from the previous state.
+    rateRef.current = next.rate;
+    winRef.current = next.win;
+    setDestination(next.destination);
+    setArrive(next.arrive);
+    setLength(next.length);
+    setRate(next.rate);
+    setWin(next.win);
+    setVehicle(next.vehicle);
+    setAmenities(new Set(next.amenities as AmenityKey[]));
+    setSlotTypes(new Set(next.slotTypes as SlotType[]));
+    setMaxPriceChoice(next.maxPriceChoice);
+    setOpenNow(next.openNow);
+    setMinRating(next.minRating);
+    setSortMode(next.sortMode);
+    setView(next.view);
+    setSelectedSlotId(next.selectedSlotId);
+    // Centre a restored destination/window, or a selected slot if the URL has neither
+    // (Back/Forward to a ?slot=… link). If the slot list is still loading, the
+    // initialSelectionRef effect centres once it arrives.
+    let centredSelection = false;
+    if (next.selectedSlotId) {
+      const target = slots.find((s) => s.id === next.selectedSlotId);
+      if (target) {
+        setCameraCenter([target.lat, target.lng]);
+        centredSelection = true;
+      } else if (next.destination) {
+        setCameraCenter([next.destination.lat, next.destination.lng]);
+      } else if (next.win) {
+        setCameraCenter([next.win.lat, next.win.lng]);
+      }
+    } else if (next.destination) {
+      setCameraCenter([next.destination.lat, next.destination.lng]);
+    } else if (next.win) {
+      setCameraCenter([next.win.lat, next.win.lng]);
+    }
+    // If the slot list was still loading when the URL was applied, the initialSelectionRef
+    // effect centres the selected slot as soon as it arrives.
+    initialSelectionRef.current = Boolean(next.selectedSlotId) && !centredSelection;
+    setEditorOpen(false);
+    setShowFilters(false);
+    setSheetExpanded(false);
+    setUserMovedSinceFit(false);
+    setShowAreaPill(false);
+    setPillBaseline(
+      next.win
+        ? { lat: next.win.lat, lng: next.win.lng }
+        : next.destination
+          ? { lat: next.destination.lat, lng: next.destination.lng }
+          : null,
+    );
+    if (next.win) {
+      // A restored window runs through the existing quote query and one-shot fit.
+      searchStartedAtRef.current = Date.now();
+      pannedSinceSearchRef.current = false;
+      lastFittedWindowRef.current = null;
+    }
+    // urlSearch is read inside; urlSearchKey tracks its canonical contents.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlSearchKey]);
+
+  /**
+   * The open sheet never collides with the search header or BottomTabs: its max height is
+   * the measured space between the header bottom and the map bottom (which ends above the
+   * tabs). Internal scrolling handles tall content; the actions stay in a fixed footer.
+   */
+  useEffect(() => {
+    if (!selectedSlot || typeof window === "undefined") {
+      setSheetMaxHeight(null);
+      return;
+    }
+    const pane = mapPaneRef.current;
+    const header = headerCardRef.current;
+    if (!pane || !header) return;
+    const measure = () => {
+      const paneRect = pane.getBoundingClientRect();
+      const headerRect = header.getBoundingClientRect();
+      if (paneRect.height <= 0 || headerRect.height <= 0) return;
+      const raw = Math.floor(paneRect.bottom - headerRect.bottom - 8);
+      const next = Math.max(
+        120,
+        raw >= SHEET_MIN_USABLE_PX + SHEET_PIN_BAND_PX ? raw - SHEET_PIN_BAND_PX : raw,
+      );
+      setSheetMaxHeight((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    const observers: ResizeObserver[] = [];
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(measure);
+      observer.observe(pane);
+      observer.observe(header);
+      observers.push(observer);
+    }
+    window.addEventListener("resize", measure);
+    window.addEventListener("orientationchange", measure);
+    return () => {
+      for (const observer of observers) observer.disconnect();
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("orientationchange", measure);
+    };
+  }, [selectedSlot]);
+
   // Desktop pins drive the side list; the card refs are only registered there because the
   // list column exists at lg. On mobile the sheet is the only surface.
   const listRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -727,8 +995,11 @@ function MapPage() {
    */
   const selectSlot = useCallback(
     (id: string) => {
-      // Never leave the filter panel covering the open sheet (the header card sits above it).
+      // Never leave the filter panel or date editor covering the selected sheet; the map
+      // click handler in SlotMap passes through here only for pins.
       setShowFilters(false);
+      setEditorOpen(false);
+      initialSelectionRef.current = false;
       setSelectedSlotId(id);
       if (typeof window === "undefined" || !window.matchMedia("(min-width: 64rem)").matches) {
         return;
@@ -853,10 +1124,25 @@ function MapPage() {
       : selectedHostOpen
         ? "Open"
         : null;
+  // Only an authoritative active-window quote total earns a price on the CTA. No window,
+  // an unavailable verdict, or a slot outside the window results → plain "Book now".
+  const selectedBookPrice =
+    selectedSlot && windowActive && selectedWindow?.available && selectedWindow.total != null
+      ? `₹${selectedWindow.total}`
+      : null;
+
+  // Date/time/duration summary for the compact search bar. Purely display of the form
+  // state; the active search still comes from `win`/`search.data` only.
+  const arriveSummary = formatArriveSummary(arrive);
+  const dayTimeLine = arriveSummary
+    ? `${arriveSummary.dayLabel}, ${arriveSummary.timeLabel}`
+    : "Choose date & time";
+  const durationLine = formatDurationLabel(length, rate);
+  const dateSummaryLabel = formatDateSummary(arrive, length, rate);
 
   /**
    * One button, rendered on the map canvas: bottom-centre above BottomTabs on mobile
-   * (hidden while the sheet is open) and top-left below the destination field on desktop.
+   * (hidden while the sheet is open) and top-left below the search bar on desktop.
    * Exactly one copy is visible per viewport.
    */
   const areaPill = (
@@ -868,45 +1154,6 @@ function MapPage() {
       <Search className="w-3.5 h-3.5" />
       {search.isFetching ? "Searching…" : "Search this area"}
     </button>
-  );
-
-  /**
-   * One chips row rendered twice with responsive wrappers: inside the floating card on
-   * mobile and as a strip below the header band on desktop, so exactly one row is visible
-   * per viewport. Single scrollable row keeps the mobile card compact; hidden scrollbar.
-   */
-  const chipsRow = (
-    <div
-      role="group"
-      aria-label="Quick filters"
-      className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-    >
-      {QUICK_CHIPS.map((chip) => {
-        const pressed = chipPressed[chip.id];
-        const Icon = chip.icon;
-        return (
-          <button
-            key={chip.id}
-            type="button"
-            onClick={() => toggleChip(chip.id)}
-            aria-pressed={pressed}
-            title={
-              chip.id === "openNow"
-                ? windowActive
-                  ? "Available for your chosen time"
-                  : "Open according to the host"
-                : undefined
-            }
-            className={`inline-flex min-h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 text-xs font-semibold transition-colors ${
-              pressed ? chip.activeClass : "bg-muted text-muted-foreground hover:bg-muted/70"
-            }`}
-          >
-            {Icon && <Icon className="w-3.5 h-3.5" aria-hidden />}
-            {chip.label}
-          </button>
-        );
-      })}
-    </div>
   );
 
   return (
@@ -924,238 +1171,148 @@ function MapPage() {
           : ""}
       </p>
       {/*
-        One header for both views: a floating dark-glass search/filter card over the map on
-        mobile (map view), a normal-flow card above the list (list view), and a full-width
-        dark band above the split at lg. It stays a single DOM instance so every control
-        (`When? Arrive`, `Length`, `Search`, `Filter`, `List`, …) exists once; `My location`
-        also lives in the mobile map controls, with the header copy hidden in Map view so
-        exactly one is visible per viewport/view.
+        One header for both views: a floating search bar + chips over the map on mobile
+        (map view), a normal-flow header above the list (list view), a centred header from
+        768px (tablet full-width map), and a full-width dark band above the map/list split
+        at lg. It stays a single DOM instance so the destination widget, date summary,
+        expandable editor, Filter, Map/List, My location, 2D/3D (flagged), chips and filter
+        panel each exist exactly once. `My location` also lives in the mobile map controls,
+        with the header copy hidden in Map view so exactly one is visible per viewport/view.
+        The wrapper is the measured header card: its bottom (search bar + chips + any open
+        editor/panel) bounds map fit padding, the right-edge controls and the sheet-aware pan.
       */}
       <div
         ref={headerCardRef}
         data-map-header-card="true"
         className={`${
           view === "map"
-            ? "absolute inset-x-3 top-[5rem] z-30 lg:static lg:inset-auto lg:z-auto"
-            : "relative z-10 mx-3 mt-3 lg:static lg:mx-0 lg:mt-0 lg:z-auto"
-        } rounded-2xl border border-border/60 bg-card/95 p-3 text-foreground shadow-2xl backdrop-blur-xl lg:rounded-none lg:border-x-0 lg:border-t-0 lg:border-b lg:border-border/60 lg:bg-[var(--surface-dark)] lg:px-6 lg:pb-3 lg:pt-3 lg:shadow-none lg:backdrop-blur-none`}
+            ? "absolute inset-x-3 top-3 z-30 mx-auto max-w-2xl md:inset-x-6 lg:static lg:inset-auto lg:z-auto lg:mx-0 lg:max-w-none"
+            : "relative z-10 mx-3 mt-3 max-w-2xl md:mx-auto lg:static lg:mx-0 lg:mt-0 lg:z-auto lg:max-w-none"
+        } lg:border-b lg:border-border/60 lg:bg-[var(--surface-dark)] lg:px-6 lg:py-3`}
       >
-        <div className="min-w-0">
-          <div className="max-w-[60vw] truncate text-[10px] font-semibold uppercase leading-none tracking-[0.12em] text-muted-foreground">
-            {destination
-              ? `Near ${destination.label}`
-              : located
-                ? "Near you"
-                : "Showing Chennai (location off)"}
-          </div>
-          <div className="mt-1 flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-            <h1 className="text-lg font-black leading-tight lg:text-xl">Find parking</h1>
-            <span className="text-[11px] font-bold text-primary lg:text-xs">
-              · {openCount} {windowActive ? "free then" : "open"}
-            </span>
-          </div>
-        </div>
-
-        {destination && (
-          <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-muted px-3 py-1.5 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <Navigation2 className="w-3.5 h-3.5 text-primary shrink-0" />
-              <span className="truncate">
-                Near <span className="font-bold">{destination.label}</span>
-              </span>
+        <h1 className="sr-only">Find parking</h1>
+        <div className="rounded-2xl border border-border/60 bg-card/95 p-2 text-foreground shadow-2xl backdrop-blur-xl lg:border-border/60 lg:bg-card/60 lg:shadow-none lg:backdrop-blur-none">
+          {/* Row 1: Where to? + destination (Google Places widget) + Filter */}
+          <div className="flex items-center gap-1.5">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline justify-between gap-2 px-0.5">
+                <span className="text-[10px] font-semibold uppercase leading-none tracking-[0.12em] text-muted-foreground">
+                  Where to?
+                </span>
+                <span className="hidden items-baseline gap-1 text-[10px] font-semibold text-muted-foreground min-[380px]:flex">
+                  <span className="max-w-[8.5rem] truncate">
+                    {destination ? destination.label : located ? "Near you" : "Showing Chennai"}
+                  </span>
+                  <span aria-hidden>·</span>
+                  <span className="shrink-0 font-bold text-primary">
+                    {openCount} {windowActive ? "free then" : "open"}
+                  </span>
+                </span>
+              </div>
+              <div
+                ref={placeMountRef}
+                className="mt-0.5 w-full [&_gmp-place-autocomplete]:w-full"
+              />
             </div>
-            <button
-              onClick={() => {
-                // Dismiss the sheet first so the re-search fit runs with the full-card
-                // measurement and the full header returns.
-                setSelectedSlotId(null);
-                clearDestination();
-              }}
-              aria-label="Clear destination"
-              className="min-h-9 px-2 text-muted-foreground font-semibold"
-            >
-              Clear
-            </button>
-          </div>
-        )}
-
-        {!destination && recents.length > 0 && (
-          <div
-            className={`${compactCard ? "hidden lg:flex" : "flex"} mt-2 flex-wrap items-center gap-1.5 text-xs`}
-          >
-            <span className="text-muted-foreground font-semibold text-[10px] uppercase tracking-wider">
-              Recent
-            </span>
-            {recents.map((place) => (
-              <button
-                key={`${place.lat},${place.lng}`}
-                type="button"
-                onClick={() =>
-                  handleDestinationChange({ lat: place.lat, lng: place.lng, label: place.label })
-                }
-                aria-label={`Recent: ${place.label}`}
-                className="min-h-9 max-w-[11rem] truncate rounded-full bg-muted px-3 py-1.5 font-semibold"
-              >
-                {place.label}
-              </button>
-            ))}
             <button
               type="button"
-              onClick={() => {
-                clearRecentPlaces();
-                setRecents([]);
-              }}
-              aria-label="Clear recent destinations"
-              className="min-h-9 px-2 font-semibold text-muted-foreground"
-            >
-              Clear recent
-            </button>
-          </div>
-        )}
-
-        <div
-          className={
-            compactCard
-              ? "hidden lg:mt-2.5 lg:flex lg:items-end lg:gap-3"
-              : "mt-2.5 lg:flex lg:items-end lg:gap-3"
-          }
-        >
-          <div className="min-w-0 lg:flex-1">
-            <form
-              className="flex flex-wrap items-end gap-1.5 text-xs lg:gap-2"
-              aria-label="When do you need parking?"
-              onSubmit={(e) => {
-                e.preventDefault();
-                submitWindow();
-              }}
-            >
-              <label className="w-full lg:w-64 lg:flex-none">
-                <span className="mb-0.5 block whitespace-nowrap text-[9px] font-semibold uppercase leading-none text-muted-foreground lg:text-[10px]">
-                  When? Arrive
-                </span>
-                <input
-                  type="datetime-local"
-                  value={arrive}
-                  onChange={(e) => setArrive(e.target.value)}
-                  className="min-h-11 w-full min-w-0 rounded-xl border border-border/70 bg-muted px-2.5 text-foreground"
-                />
-              </label>
-              <label className="w-24 shrink-0">
-                <span className="mb-0.5 block whitespace-nowrap text-[9px] font-semibold uppercase leading-none text-muted-foreground lg:text-[10px]">
-                  Length ({UNIT_LABEL[rate]})
-                </span>
-                <input
-                  type="number"
-                  min={lim.min}
-                  max={lim.max}
-                  step={lim.step}
-                  value={length}
-                  onChange={(e) => setLength(+e.target.value)}
-                  aria-invalid={!lengthOk}
-                  className="min-h-11 w-full rounded-xl border border-border/70 bg-muted px-2 text-foreground"
-                />
-              </label>
-              <button
-                type="submit"
-                disabled={!lengthOk || !arriveCheck.ok || search.isFetching}
-                aria-busy={search.isFetching}
-                className="min-h-11 shrink-0 rounded-full bg-primary px-3.5 font-semibold text-primary-foreground disabled:opacity-60"
-              >
-                {search.isFetching ? "Searching…" : "Search"}
-              </button>
-              {win && (
-                <button
-                  type="button"
-                  onClick={() => setWin(null)}
-                  className="min-h-11 shrink-0 rounded-full bg-muted px-2.5 font-semibold"
-                >
-                  Clear
-                </button>
-              )}
-            </form>
-            {!lengthOk && (
-              <p className="mt-1 text-xs text-muted-foreground">
-                Length must be {lim.min}–{lim.max} {UNIT_LABEL[rate]}
-                {rate === "hourly" ? " in half-hour steps" : ""}.
-              </p>
-            )}
-            {!arriveCheck.ok && (
-              <p className="mt-1 text-xs text-muted-foreground">{arriveCheck.message}</p>
-            )}
-            {win && search.isError && (
-              <div role="alert" className="mt-2 flex items-center gap-2 text-xs">
-                <span>{(search.error as Error)?.message || "Search failed."}</span>
-                <button
-                  onClick={() => search.refetch()}
-                  className="min-h-11 px-3 rounded-full bg-muted font-semibold"
-                >
-                  Retry
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="mt-2 flex flex-wrap items-center gap-1.5 lg:mt-0 lg:flex-none lg:gap-2">
-            <div className="flex min-w-[6.5rem] flex-1 rounded-full bg-muted p-1 lg:hidden">
-              <button
-                onClick={() => setView("map")}
-                className={`flex min-h-9 flex-1 items-center justify-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition ${view === "map" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
-              >
-                <MapPin className="w-3.5 h-3.5" />
-                Map
-              </button>
-              <button
-                onClick={() => setView("list")}
-                className={`flex min-h-9 flex-1 items-center justify-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition ${view === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
-              >
-                <ListIcon className="w-3.5 h-3.5" />
-                List
-              </button>
-            </div>
-            <button
-              onClick={() => {
-                // Opening the panel while a sheet is open would cover it: dismiss the sheet.
-                if (!showFilters) setSelectedSlotId(null);
-                setShowFilters(!showFilters);
-              }}
+              onClick={toggleFilters}
               aria-expanded={showFilters}
-              className={`flex min-h-11 items-center gap-1 rounded-full px-3.5 text-xs font-semibold ${showFilters ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}
+              className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors ${
+                showFilters
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-muted text-foreground hover:bg-muted/70"
+              }`}
             >
-              <Filter className="w-3.5 h-3.5" aria-hidden />
-              Filter{" "}
+              <Filter className="h-3.5 w-3.5" aria-hidden />
+              Filter
               {filterCount > 0 && (
                 <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-black leading-none text-accent-foreground">
                   {filterCount}
                 </span>
               )}
             </button>
-            {/* Mobile Map view uses the right-edge map controls for My location; the
-                header copy stays for the mobile List view and desktop (exactly one visible). */}
+          </div>
+
+          {/* Row 2: date/duration summary (opens the editor) + Map/List + My location + 2D/3D */}
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <button
-              onClick={() => locate(true)}
+              type="button"
+              onClick={toggleEditor}
+              aria-expanded={editorOpen}
+              aria-controls="map-search-editor"
+              aria-label={`Date and duration: ${dateSummaryLabel}`}
+              className={`flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 text-left transition-colors lg:min-w-[14rem] lg:flex-none ${
+                editorOpen ? "bg-primary/15 ring-1 ring-primary/40" : "bg-muted hover:bg-muted/70"
+              }`}
+            >
+              <CalendarDays className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs font-bold">{dayTimeLine}</span>
+                <span className="block truncate text-[10px] font-semibold text-muted-foreground">
+                  {durationLine}
+                  {win ? (windowActive ? " · active search" : " · searching…") : ""}
+                </span>
+              </span>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none ${editorOpen ? "rotate-180" : ""}`}
+                aria-hidden
+              />
+            </button>
+
+            <div className="flex shrink-0 rounded-full bg-muted p-1 lg:hidden">
+              <button
+                type="button"
+                onClick={() => setView("map")}
+                aria-label="Map"
+                title="Map"
+                aria-pressed={view === "map"}
+                className={`grid min-h-11 min-w-11 place-items-center rounded-full px-3 transition-colors ${view === "map" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                <MapPin className="h-4 w-4" aria-hidden />
+              </button>
+              <button
+                type="button"
+                onClick={() => setView("list")}
+                aria-label="List"
+                title="List"
+                aria-pressed={view === "list"}
+                className={`grid min-h-11 min-w-11 place-items-center rounded-full px-3 transition-colors ${view === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                <ListIcon className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
+
+            {/* Mobile Map view uses the right-edge map controls for My location; the header
+                copy stays for the mobile List view and desktop (exactly one visible). */}
+            <button
+              type="button"
+              onClick={() => locate()}
               aria-label="My location"
               title="My location"
-              className={`${view === "map" ? "hidden lg:grid" : "grid"} h-11 w-11 shrink-0 place-items-center rounded-full bg-muted text-foreground`}
+              className={`${view === "map" ? "hidden lg:grid" : "grid"} h-11 w-11 shrink-0 place-items-center rounded-full bg-muted text-foreground hover:bg-muted/70`}
             >
-              <LocateFixed className="w-4 h-4" aria-hidden />
+              <LocateFixed className="h-4 w-4" aria-hidden />
             </button>
             {show3DToggle && (
               <div
                 role="group"
                 aria-label="Map view"
-                className="flex rounded-full bg-muted p-1 text-xs font-bold text-foreground"
+                className="flex shrink-0 rounded-full bg-muted p-1 text-xs font-bold text-foreground"
               >
                 <button
+                  type="button"
                   aria-pressed={!open3D}
                   onClick={() => setOpen3D(false)}
-                  className={`min-h-11 min-w-11 rounded-full px-3 ${!open3D ? "bg-primary text-primary-foreground" : ""}`}
+                  className={`min-h-11 min-w-11 rounded-full px-2.5 ${!open3D ? "bg-primary text-primary-foreground" : ""}`}
                 >
                   2D
                 </button>
                 <button
+                  type="button"
                   aria-pressed={open3D}
                   onClick={start3D}
-                  className={`min-h-11 min-w-11 rounded-full px-3 ${open3D ? "bg-primary text-primary-foreground" : ""}`}
+                  className={`min-h-11 min-w-11 rounded-full px-2.5 ${open3D ? "bg-primary text-primary-foreground" : ""}`}
                 >
                   3D
                 </button>
@@ -1163,20 +1320,174 @@ function MapPage() {
             )}
           </div>
 
-          {/* Mobile: chips live inside the floating card, below the controls row. */}
-          <div className="mt-2.5 lg:hidden">{chipsRow}</div>
+          {/* Expandable date/time/duration editor: preserves the existing accessible names
+              (`When? Arrive`, `Length`, `Search`) and validation/error semantics. */}
+          {editorOpen && (
+            <div id="map-search-editor" className="mt-2 border-t border-border/60 pt-2">
+              <form
+                className="flex flex-wrap items-end gap-1.5 text-xs lg:gap-2"
+                aria-label="When do you need parking?"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  submitWindow();
+                }}
+              >
+                <label className="w-full min-w-0 lg:w-64 lg:flex-none">
+                  <span className="mb-0.5 block whitespace-nowrap text-[9px] font-semibold uppercase leading-none text-muted-foreground lg:text-[10px]">
+                    When? Arrive
+                  </span>
+                  <input
+                    type="datetime-local"
+                    value={arrive}
+                    onChange={(e) => setArrive(e.target.value)}
+                    className="min-h-11 w-full min-w-0 rounded-xl border border-border/70 bg-muted px-2.5 text-foreground"
+                  />
+                </label>
+                <label className="w-24 shrink-0">
+                  <span className="mb-0.5 block whitespace-nowrap text-[9px] font-semibold uppercase leading-none text-muted-foreground lg:text-[10px]">
+                    Length ({UNIT_LABEL[rate]})
+                  </span>
+                  <input
+                    type="number"
+                    min={lim.min}
+                    max={lim.max}
+                    step={lim.step}
+                    value={length}
+                    onChange={(e) => setLength(+e.target.value)}
+                    aria-invalid={!lengthOk}
+                    className="min-h-11 w-full rounded-xl border border-border/70 bg-muted px-2 text-foreground"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  disabled={!lengthOk || !arriveCheck.ok || search.isFetching}
+                  aria-busy={search.isFetching}
+                  className="min-h-11 shrink-0 rounded-full bg-primary px-3.5 font-semibold text-primary-foreground disabled:opacity-60"
+                >
+                  {search.isFetching ? "Searching…" : "Search"}
+                </button>
+                {win && (
+                  <button
+                    type="button"
+                    onClick={() => setWin(null)}
+                    className="min-h-11 shrink-0 rounded-full bg-muted px-2.5 font-semibold"
+                  >
+                    Clear
+                  </button>
+                )}
+                {destination && (
+                  <button
+                    type="button"
+                    onClick={() => clearDestination()}
+                    aria-label="Clear destination"
+                    className="min-h-11 shrink-0 rounded-full bg-muted px-2.5 font-semibold"
+                  >
+                    Clear destination
+                  </button>
+                )}
+              </form>
+              {!lengthOk && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Length must be {lim.min}–{lim.max} {UNIT_LABEL[rate]}
+                  {rate === "hourly" ? " in half-hour steps" : ""}.
+                </p>
+              )}
+              {!arriveCheck.ok && (
+                <p className="mt-1 text-xs text-muted-foreground">{arriveCheck.message}</p>
+              )}
+              {!destination && recents.length > 0 && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Recent
+                  </span>
+                  {recents.map((place) => (
+                    <button
+                      key={`${place.lat},${place.lng}`}
+                      type="button"
+                      onClick={() =>
+                        handleDestinationChange({
+                          lat: place.lat,
+                          lng: place.lng,
+                          label: place.label,
+                        })
+                      }
+                      aria-label={`Recent: ${place.label}`}
+                      className="min-h-11 max-w-[11rem] truncate rounded-full bg-muted px-3 font-semibold hover:bg-muted/70"
+                    >
+                      {place.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearRecentPlaces();
+                      setRecents([]);
+                    }}
+                    aria-label="Clear recent destinations"
+                    className="min-h-11 px-2 font-semibold text-muted-foreground"
+                  >
+                    Clear recent
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        {!compactCard && showFilters && (
+        {/* Quick chips are always visible directly below the search bar (one row everywhere). */}
+        <div className="mt-2">
+          <MapFilterChips pressed={chipPressed} onToggle={toggleChip} windowActive={windowActive} />
+        </div>
+
+        {locNotice && (
+          <div
+            role="status"
+            className="mt-2 flex items-start justify-between gap-2 rounded-xl border border-border/60 bg-card/95 px-3 py-1.5 text-xs font-semibold text-foreground shadow-2xl backdrop-blur-xl"
+          >
+            <span className="min-w-0 py-2">{locNotice}</span>
+            <button
+              type="button"
+              onClick={() => setLocNotice(null)}
+              aria-label="Dismiss location message"
+              className="-mr-2 grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted"
+            >
+              <X className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
+        )}
+
+        {win && search.isError && (
+          <div
+            role="alert"
+            className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-card/95 px-3 py-1.5 text-xs font-semibold text-foreground shadow-2xl backdrop-blur-xl"
+          >
+            <span className="min-w-0 py-2">
+              {(search.error as Error)?.message || "Search failed."}
+            </span>
+            <button
+              type="button"
+              onClick={() => search.refetch()}
+              className="min-h-11 shrink-0 rounded-full bg-muted px-3 font-semibold hover:bg-muted/70"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {truncated && (
+          <p
+            role="status"
+            className="mt-2 rounded-xl border border-border/60 bg-card/95 px-3 py-2 text-xs font-semibold text-muted-foreground shadow-lg backdrop-blur-xl"
+          >
+            Showing the nearest {SEARCH_RESULT_CAP} — narrow your search
+          </p>
+        )}
+
+        {!editorOpen && showFilters && (
           <div
             aria-live="polite"
-            className="mt-3 max-h-[55dvh] space-y-3 overflow-y-auto pr-1 text-xs animate-in fade-in slide-in-from-top-2 duration-200 lg:grid lg:max-h-none lg:grid-cols-2 lg:gap-x-8 lg:gap-y-4 lg:space-y-0 lg:overflow-visible lg:pr-0 xl:grid-cols-3"
+            className="mt-2 max-h-[55dvh] space-y-3 overflow-y-auto rounded-2xl border border-border/60 bg-card/95 p-3 text-xs shadow-2xl backdrop-blur-xl animate-in fade-in slide-in-from-top-2 duration-200 lg:max-h-none lg:grid lg:grid-cols-2 lg:gap-x-8 lg:gap-y-4 lg:space-y-0 lg:overflow-visible lg:rounded-none lg:border-x-0 lg:border-b-0 lg:border-t lg:border-border/60 lg:bg-transparent lg:p-0 lg:pt-3 lg:shadow-none lg:backdrop-blur-none lg:animate-none xl:grid-cols-3"
           >
-            {locNotice && (
-              <p role="status" className="text-xs text-muted-foreground lg:col-span-full">
-                {locNotice}
-              </p>
-            )}
             <p className="sr-only">
               {sorted.length} spaces match. Sorted by{" "}
               {SORT_TABS.find((t) => t.mode === sortMode)?.label ?? "Best match"}.
@@ -1190,7 +1501,7 @@ function MapPage() {
                   <button
                     key={v}
                     onClick={() => setVehicle(v)}
-                    className={`px-3 py-1.5 rounded-full capitalize font-semibold ${vehicle === v ? "bg-primary text-primary-foreground" : "bg-muted"}`}
+                    className={`min-h-11 px-3.5 rounded-full capitalize font-semibold ${vehicle === v ? "bg-primary text-primary-foreground" : "bg-muted"}`}
                   >
                     {v} ({counts.vehicles[v] ?? 0})
                   </button>
@@ -1206,7 +1517,7 @@ function MapPage() {
                   <button
                     key={r}
                     onClick={() => setRate(r)}
-                    className={`px-3 py-1.5 rounded-full capitalize font-semibold ${rate === r ? "bg-primary text-primary-foreground" : "bg-muted"}`}
+                    className={`min-h-11 px-3.5 rounded-full capitalize font-semibold ${rate === r ? "bg-primary text-primary-foreground" : "bg-muted"}`}
                   >
                     {r} ({counts.rates[r] ?? 0})
                   </button>
@@ -1231,7 +1542,7 @@ function MapPage() {
                           return next;
                         })
                       }
-                      className={`px-3 py-1.5 rounded-full font-semibold ${on ? "bg-primary text-primary-foreground" : "bg-muted"}`}
+                      className={`min-h-11 px-3.5 rounded-full font-semibold ${on ? "bg-primary text-primary-foreground" : "bg-muted"}`}
                     >
                       {SLOT_TYPE_LABELS[k]} ({counts.slotTypes[k] ?? 0})
                     </button>
@@ -1257,7 +1568,7 @@ function MapPage() {
                           return next;
                         })
                       }
-                      className={`flex items-center gap-1 px-3 py-1.5 rounded-full font-semibold ${on ? "bg-primary text-primary-foreground" : "bg-muted"}`}
+                      className={`flex min-h-11 items-center gap-1 px-3.5 rounded-full font-semibold ${on ? "bg-primary text-primary-foreground" : "bg-muted"}`}
                     >
                       <a.icon className="w-3 h-3" />
                       {a.label} ({counts.amenities[a.key] ?? 0})
@@ -1284,20 +1595,6 @@ function MapPage() {
             </label>
           </div>
         )}
-
-        {truncated && (
-          <p
-            role="status"
-            className={`${compactCard ? "hidden lg:block " : ""}mt-2.5 rounded-xl border border-border/60 bg-muted px-3 py-2 text-xs font-semibold text-muted-foreground`}
-          >
-            Showing the nearest {SEARCH_RESULT_CAP} — narrow your search
-          </p>
-        )}
-      </div>
-
-      {/* Desktop: chips are their own strip directly below the header band. */}
-      <div className="hidden border-b border-border/60 bg-[var(--surface-dark)] px-6 py-2.5 lg:block">
-        {chipsRow}
       </div>
 
       <div className="contents lg:flex lg:min-h-0 lg:flex-1 lg:flex-row">
@@ -1341,7 +1638,7 @@ function MapPage() {
               }
             >
               <SlotMap
-                slots={sorted}
+                slots={mapSlots}
                 center={cameraCenter}
                 rate={rate}
                 windowPrices={windowPrices}
@@ -1361,8 +1658,12 @@ function MapPage() {
                 onPinClick={selectSlot}
                 onViewportChange={handleViewportChange}
                 onFitSettled={handleFitSettled}
-                onMapClick={() => setSelectedSlotId(null)}
-                onLocate={() => locate(true)}
+                onMapClick={() => {
+                  setSelectedSlotId(null);
+                  setEditorOpen(false);
+                }}
+                onLocate={() => locate()}
+                placeMountRef={placeMountRef}
               />
             </Suspense>
           </ClientOnly>
@@ -1375,97 +1676,175 @@ function MapPage() {
             </div>
           )}
           {showAreaPill && (
-            <div className="absolute left-4 top-20 z-20 hidden lg:block">{areaPill}</div>
+            <div className="absolute left-4 top-4 z-20 hidden lg:block">{areaPill}</div>
           )}
+
+          {/* Mobile Map view has no list column, so an empty result set gets its own clear
+              overlay with the same "Clear filters" escape hatch (desktop shows it in the
+              list column). Hidden while loading/erroring or while a selected sheet is open. */}
+          {!selectedSlot &&
+            view === "map" &&
+            !slotsLoading &&
+            sorted.length === 0 &&
+            !(win && (search.isFetching || search.isError)) && (
+              <div
+                role="status"
+                className="absolute inset-x-4 bottom-28 z-20 mx-auto max-w-sm rounded-2xl border border-border/60 bg-card/95 p-4 text-center text-card-foreground shadow-2xl backdrop-blur-xl lg:hidden"
+              >
+                <p className="text-sm font-semibold">
+                  {slots.length === 0
+                    ? `No spaces are listed ${
+                        destination ? `near ${destination.label}` : "near you"
+                      } yet.`
+                    : "No slots match your filters."}
+                </p>
+                {slots.length > 0 && hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className="mt-3 min-h-11 rounded-full border border-border bg-muted px-4 text-xs font-semibold text-foreground transition-colors hover:bg-muted/70"
+                  >
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            )}
 
           {selectedSlot && (
             <MapSlotSheet
+              mode="discovery"
               slot={selectedSlot}
               walk={walkFor(selectedSlot)}
               priceText={priceFor(selectedSlot)}
               statusText={selectedStatus}
+              rating={selectedSlot.rating}
+              reviewCount={selectedReviewCount}
+              favorited={favSet.has(selectedSlot.id)}
+              onToggleFavorite={() => toggleFav(selectedSlot.id)}
+              recentBookingLabel={recentBookingLabel}
+              outsideFilters={selectedOutsideFilters}
+              bookPriceText={selectedBookPrice}
+              expanded={sheetExpanded}
+              onToggleExpand={() => setSheetExpanded((v) => !v)}
+              maxHeight={sheetMaxHeight}
               onOpen={() => openSlot(selectedSlot.id)}
-              onClose={() => setSelectedSlotId(null)}
+              onClose={() => {
+                setSelectedSlotId(null);
+                setSheetExpanded(false);
+              }}
             />
           )}
         </div>
+        {/*
+          Right column. Desktop (lg+): the results list when nothing is selected, or the
+          selected place's details in the same column (never a second competing panel) with
+          "Back to results". Mobile/tablet: this column is the List view only; selecting a
+          pin opens the bottom sheet over the map instead.
+        */}
         <div
-          ref={listScrollRef}
           className={`${
-            view === "list"
-              ? "relative z-10 flex-1 px-4 pb-8 pt-4 lg:relative lg:z-auto lg:block"
-              : "hidden lg:relative lg:block"
-          } space-y-3 overscroll-contain lg:h-full lg:w-1/3 lg:overflow-y-auto lg:scroll-pt-4 lg:border-l lg:border-border/60 lg:px-5 lg:pb-6 lg:pt-4`}
+            view === "list" ? "relative z-10 flex-1 px-4 pb-8 pt-4" : "hidden"
+          } lg:relative lg:z-auto lg:flex lg:h-full lg:min-h-0 lg:w-1/3 lg:shrink-0 lg:flex-col lg:border-l lg:border-border/60 ${
+            selectedSlot ? "lg:overflow-hidden" : ""
+          }`}
         >
-          <div role="group" aria-label="Sort results" className="flex flex-wrap gap-1.5">
-            {SORT_TABS.map((tab) => (
-              <button
-                key={tab.mode}
-                onClick={() => setSortMode(tab.mode)}
-                aria-pressed={sortMode === tab.mode}
-                className={`min-h-9 rounded-full px-3 text-xs font-semibold transition-colors ${sortMode === tab.mode ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-muted/70"}`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-          {sorted.length > 0 && (
-            <div role="status" className="px-1 text-xs font-semibold text-muted-foreground">
-              {sorted.length} {sorted.length === 1 ? "spot" : "spots"}{" "}
-              {destination ? `near ${destination.label}` : "near you"}
-              {windowActive ? ` · ${openCount} free for your time` : ""}
-            </div>
-          )}
-          {win && search.isFetching && (
-            <div aria-hidden className="space-y-3">
-              {[0, 1].map((i) => (
-                <div key={i} className="h-40 rounded-2xl bg-muted animate-pulse" />
-              ))}
-            </div>
-          )}
-          {windowActive && sorted.length > 0 && openCount === 0 && (
-            <p role="status" className="text-center text-sm text-muted-foreground py-4">
-              Nothing available for that time. Try a different time.
-            </p>
-          )}
-          {sorted.map((s) => (
-            <div
-              key={s.id}
-              ref={(el) => {
-                if (el) listRefs.current.set(s.id, el);
-                else listRefs.current.delete(s.id);
+          {selectedSlot ? (
+            <MapDetailsPanel
+              slot={selectedSlot}
+              walk={walkFor(selectedSlot)}
+              priceText={priceFor(selectedSlot)}
+              statusText={selectedStatus}
+              rating={selectedSlot.rating}
+              reviewCount={selectedReviewCount}
+              favorited={favSet.has(selectedSlot.id)}
+              onToggleFavorite={() => toggleFav(selectedSlot.id)}
+              recentBookingLabel={recentBookingLabel}
+              outsideFilters={selectedOutsideFilters}
+              bookPriceText={selectedBookPrice}
+              onOpen={() => openSlot(selectedSlot.id)}
+              onBack={() => {
+                setSelectedSlotId(null);
+                setSheetExpanded(false);
               }}
+            />
+          ) : (
+            <div
+              ref={listScrollRef}
+              className={`space-y-3 overscroll-contain lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:scroll-pt-4 lg:px-5 lg:pb-6 lg:pt-4 ${
+                view === "list" ? "md:mx-auto md:w-full md:max-w-2xl lg:mx-0 lg:max-w-none" : ""
+              }`}
             >
-              <SlotCard
-                demand={demandFor(s)}
-                slot={s}
-                anchor={anchor}
-                destinationLabel={destination?.label ?? null}
-                favorited={favSet.has(s.id)}
-                selected={selectedSlotId === s.id}
-                onFav={() => toggleFav(s.id)}
-                onClick={() => openSlot(s.id)}
-                windowResult={windowActive ? (results.get(s.id) ?? null) : undefined}
-              />
-            </div>
-          ))}
-          {sorted.length === 0 && (
-            <div className="py-8 text-center lg:py-12">
-              <p className="text-sm text-muted-foreground">
-                {slots.length === 0
-                  ? `No spaces are listed ${
-                      destination ? `near ${destination.label}` : "near you"
-                    } yet.`
-                  : "No slots match your filters."}
-              </p>
-              {slots.length > 0 && hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={clearFilters}
-                  className="mt-3 min-h-11 rounded-full border border-border px-4 text-xs font-semibold transition-colors hover:bg-muted"
+              <div role="group" aria-label="Sort results" className="flex flex-wrap gap-1.5">
+                {SORT_TABS.map((tab) => (
+                  <button
+                    key={tab.mode}
+                    onClick={() => setSortMode(tab.mode)}
+                    aria-pressed={sortMode === tab.mode}
+                    className={`min-h-11 rounded-full px-3.5 text-xs font-semibold transition-colors ${sortMode === tab.mode ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-muted/70"}`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+              {sorted.length > 0 && (
+                <div role="status" className="px-1 text-xs font-semibold text-muted-foreground">
+                  {sorted.length} {sorted.length === 1 ? "spot" : "spots"}{" "}
+                  {destination ? `near ${destination.label}` : "near you"}
+                  {windowActive ? ` · ${openCount} free for your time` : ""}
+                </div>
+              )}
+              {win && search.isFetching && (
+                <div aria-hidden className="space-y-3">
+                  {[0, 1].map((i) => (
+                    <div key={i} className="h-40 rounded-2xl bg-muted animate-pulse" />
+                  ))}
+                </div>
+              )}
+              {windowActive && sorted.length > 0 && openCount === 0 && (
+                <p role="status" className="text-center text-sm text-muted-foreground py-4">
+                  Nothing available for that time. Try a different time.
+                </p>
+              )}
+              {sorted.map((s) => (
+                <div
+                  key={s.id}
+                  ref={(el) => {
+                    if (el) listRefs.current.set(s.id, el);
+                    else listRefs.current.delete(s.id);
+                  }}
                 >
-                  Clear filters
-                </button>
+                  <SlotCard
+                    demand={demandFor(s)}
+                    slot={s}
+                    anchor={anchor}
+                    destinationLabel={destination?.label ?? null}
+                    favorited={favSet.has(s.id)}
+                    selected={selectedSlotId === s.id}
+                    onFav={() => toggleFav(s.id)}
+                    onClick={() => openSlot(s.id)}
+                    windowResult={windowActive ? (results.get(s.id) ?? null) : undefined}
+                  />
+                </div>
+              ))}
+              {sorted.length === 0 && (
+                <div className="py-8 text-center lg:py-12">
+                  <p className="text-sm text-muted-foreground">
+                    {slots.length === 0
+                      ? `No spaces are listed ${
+                          destination ? `near ${destination.label}` : "near you"
+                        } yet.`
+                      : "No slots match your filters."}
+                  </p>
+                  {slots.length > 0 && hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={clearFilters}
+                      className="mt-3 min-h-11 rounded-full border border-border px-4 text-xs font-semibold transition-colors hover:bg-muted"
+                    >
+                      Clear filters
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}
