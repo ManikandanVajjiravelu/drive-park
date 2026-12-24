@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import type { Slot } from "@/lib/queries";
 import {
   loadGoogleMaps,
@@ -14,13 +14,14 @@ import {
   type RateKind,
 } from "@/lib/google-maps";
 import { useTheme } from "next-themes";
-import { AlertTriangle, LocateFixed, Minus, Plus } from "lucide-react";
+import { AlertTriangle, Layers, LocateFixed, Minus, Plus } from "lucide-react";
 import {
   applyPlaceAutocompleteTheme,
   attachPlaceAutocomplete,
   clearPlaceAutocomplete,
 } from "@/lib/place-autocomplete";
 import { WINDOW_OUTSIDE_LABEL, type LatLng } from "@/lib/map-helpers";
+import { placeMapLayersButton } from "@/lib/map-discovery";
 
 /** Camera moves we make ourselves (initial center, destination select, pin focus). */
 const PROGRAMMATIC_MOVE_MS = 600;
@@ -91,8 +92,8 @@ export type MapFitRequest = {
 /** Longest selected-pin name (in code points) before it is truncated with an ellipsis. */
 export const PIN_NAME_MAX_CHARS = 20;
 
-/** Static top offset (px) for the map-error copy before fitPadding is measured (A2 card ≈ 366 + 16). */
-const ERROR_TOP_FALLBACK = 384;
+/** Static top offset (px) for the map-error copy before fitPadding is measured (search header ≈ 192 + 16). */
+const ERROR_TOP_FALLBACK = 208;
 /** The bottom sheet's stable selector; used only to measure its height for sheet-aware pan. */
 const SHEET_SELECTOR = '[role="region"][aria-label^="Selected space:"]';
 /** Fallback card bottom (px) for the sheet-aware pan when fitPadding is not measured yet. */
@@ -313,6 +314,7 @@ export default function SlotMap({
   onPinClick,
   onMapClick,
   onLocate,
+  placeMountRef,
 }: {
   slots: Slot[];
   center: [number, number];
@@ -360,6 +362,12 @@ export default function SlotMap({
    * map.tsx passes it on /map and owns the locate behaviour. /park omits it.
    */
   onLocate?: () => void;
+  /**
+   * Optional external mount for the destination autocomplete widget. /map places it inside
+   * the reference-style floating search bar; when omitted (/park) SlotMap keeps rendering
+   * its own top overlay exactly as before.
+   */
+  placeMountRef?: RefObject<HTMLDivElement | null>;
 }) {
   const mapEl = useRef<HTMLDivElement>(null);
   const placeEl = useRef<HTMLDivElement>(null);
@@ -377,6 +385,11 @@ export default function SlotMap({
   const [attempt, setAttempt] = useState(0);
   const [controlsPlacement, setControlsPlacement] = useState<MapControlsPlacement | null>(null);
   const hasLocate = Boolean(onLocate);
+  // Lightweight Roadmap/Satellite switch: Google mapTypeId only, no map recreation.
+  const [mapType, setMapType] = useState<"roadmap" | "satellite">("roadmap");
+  const mapTypeRef = useRef(mapType);
+  mapTypeRef.current = mapType;
+  const layersPlacement = placeMapLayersButton(controlsPlacement);
   // Latest requested center, applied whenever the map becomes ready.
   const centerRef = useRef(center);
   centerRef.current = center;
@@ -443,6 +456,7 @@ export default function SlotMap({
           zoomControl: desktopLayout,
           gestureHandling: "greedy",
           clickableIcons: false,
+          mapTypeId: mapTypeRef.current,
         });
 
         // Viewport reporting only. The search function is never called from here: the
@@ -491,8 +505,11 @@ export default function SlotMap({
           onUserGestureRef.current?.();
         });
 
-        if (placeEl.current) {
-          void attachPlaceAutocomplete(g, placeEl.current, {
+        // /map mounts the widget inside its floating search bar; /park keeps the internal
+        // top overlay. The mount element exists before the lazy map loads either way.
+        const placeMount = placeMountRef?.current ?? placeEl.current;
+        if (placeMount) {
+          void attachPlaceAutocomplete(g, placeMount, {
             placeholder: "Search a destination",
             dark: effectiveDark,
             noClearButton: true,
@@ -542,6 +559,13 @@ export default function SlotMap({
     }
   }, [isDark, ready]);
 
+  // Roadmap ↔ Satellite without recreating the map or touching markers/pins. Applied after
+  // a retry/recreation too (creation reads mapTypeRef).
+  useEffect(() => {
+    if (!ready || !mapRef.current) return;
+    mapRef.current.setOptions({ mapTypeId: mapType });
+  }, [mapType, ready]);
+
   // Keep the Zoom +/- buttons in step with the lg breakpoint: hidden on phones/tablets
   // (pinch zoom still works), shown on desktop. Visual option only — no loader changes.
   useEffect(() => {
@@ -563,6 +587,15 @@ export default function SlotMap({
     if (!destination) {
       clearPlaceAutocomplete(placeAutocompleteRef.current);
       return;
+    }
+    // Restoring a destination from the URL / Back-Forward writes the label into the
+    // Google-owned input; a fresh pick has already filled it, so this is a no-op then.
+    if (placeAutocompleteRef.current && placeAutocompleteRef.current.value !== destination.label) {
+      try {
+        placeAutocompleteRef.current.value = destination.label;
+      } catch {
+        // The widget owns its input; the destination state/marker still update.
+      }
     }
     if (!g?.maps || !mapRef.current) return;
     destMarkerRef.current = new g.maps.Marker({
@@ -798,9 +831,9 @@ export default function SlotMap({
         // offsetHeight (not rect.top) avoids the slide-in transform while the sheet animates.
         const pinY = pinScreenY(map, position, mapRect.height);
         if (pinY != null) {
-          // The card is compact while the sheet is open, but fitPadding is paused at the
-          // full-card value — use the live header rect so the band sits between the compact
-          // card bottom and the sheet top.
+          // fitPadding measurement is paused while the sheet is open; use the live header
+          // rect (search bar + chips) so the band sits between the header bottom and the
+          // sheet top.
           const headerEl = document.querySelector<HTMLElement>(HEADER_CARD_SELECTOR);
           const headerRect = headerEl?.getBoundingClientRect();
           const headerBottom = sheetPanHeaderBottom({
@@ -832,7 +865,9 @@ export default function SlotMap({
       markProgrammaticMove();
       map.panTo(position);
     }
-  }, [selectedId, ready, fitPadding]);
+    // Re-run when the camera centre changes (e.g. a deep-linked slot centred on arrival),
+    // so the sheet-aware pan can place the pin in the band after the recentre.
+  }, [selectedId, ready, fitPadding, center[0], center[1]]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * Keep the mobile controls fully visible between the floating header card and
@@ -1002,9 +1037,41 @@ export default function SlotMap({
           )}
         </div>
       )}
-      <div className="absolute top-3 left-3 right-3 z-30">
-        <div ref={placeEl} className="w-full [&_gmp-place-autocomplete]:w-full" />
-      </div>
+      {/*
+        Lightweight layers toggle: Google mapTypeId roadmap ↔ satellite, parked just left of
+        the A3.1 controls cluster so the 3-button placement guarantees are untouched. Hidden
+        while the sheet is open, on desktop, and when the map has not loaded. /park omits
+        onLocate, so it never gets this control.
+      */}
+      {onLocate && !selectedId && ready && !loadError && (
+        <div
+          role="group"
+          aria-label="Map layers"
+          className={`absolute z-20 lg:hidden ${layersPlacement ? "" : "bottom-4 right-16"}`}
+          style={
+            layersPlacement ? { top: layersPlacement.top, right: layersPlacement.right } : undefined
+          }
+        >
+          <button
+            type="button"
+            onClick={() => setMapType((prev) => (prev === "roadmap" ? "satellite" : "roadmap"))}
+            aria-label={
+              mapType === "satellite"
+                ? "Map layers: Satellite — switch to Roadmap"
+                : "Map layers: Roadmap — switch to Satellite"
+            }
+            title={mapType === "satellite" ? "Switch to roadmap" : "Switch to satellite"}
+            className={MAP_CONTROL_BUTTON}
+          >
+            <Layers className="h-4 w-4" aria-hidden />
+          </button>
+        </div>
+      )}
+      {!placeMountRef && (
+        <div className="absolute top-3 left-3 right-3 z-30">
+          <div ref={placeEl} className="w-full [&_gmp-place-autocomplete]:w-full" />
+        </div>
+      )}
     </div>
   );
 }

@@ -149,6 +149,21 @@
   padding-bottom: 5rem;
 }
 
+/* Map discovery only: full-width from 768px (tablet), added by the shell for /map. Every
+   other authenticated route keeps the 28rem mobile column until lg. */
+@media (min-width: 48rem) {
+  .mobile-shell.map-shell {
+    max-width: none;
+    margin-inline: 0;
+    box-shadow: none;
+  }
+}
+/* The bottom 5rem of the map shell sits behind the fixed tab bar; keep it on the dark
+   surface even when the app theme is light (the /map page itself is forced dark). */
+.mobile-shell.map-shell {
+  background: var(--surface-dark);
+}
+
 /* Desktop: full-bleed shell, the rail is fixed to the window and the page content is
    centred in the space that remains. Declared here because this rule is unlayered and
    would beat any `lg:max-w-*` utility on the same element. */
@@ -167,12 +182,15 @@
 
 /* YPS-style utilities */
 .card-elevated {
-  background: var(--color-card);
+  /* Semantic tokens (not the inline `--color-*` aliases) so dark surfaces — app dark,
+     /park dark and the scoped /map shell — resolve the dark card/border instead of the
+     light :root values. */
+  background: var(--card);
   border-radius: 1.25rem;
   box-shadow:
     0 4px 20px -8px rgba(0, 0, 0, 0.12),
     0 1px 2px rgba(0, 0, 0, 0.04);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--border);
 }
 .price-pill {
   background: var(--color-accent);
@@ -190,7 +208,9 @@
   gap: 0.25rem;
   padding: 0.25rem 0.6rem;
   border-radius: 999px;
-  background: var(--color-muted);
+  /* Semantic token: resolves to the dark muted surface inside .dark (incl. scoped /map)
+     and the light one on light pages. */
+  background: var(--muted);
   font-size: 0.7rem;
   font-weight: 600;
 }

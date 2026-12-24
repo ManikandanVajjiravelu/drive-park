@@ -63,6 +63,12 @@ function Shell() {
   const immersive = useRouterState({
     select: (state) => state.location.pathname.startsWith("/slot/"),
   });
+  // Map discovery goes full-width from 768px (tablet); route-scoped so every other
+  // authenticated page keeps the centred 28rem mobile shell below lg.
+  const mapShell = useRouterState({
+    select: (state) =>
+      state.location.pathname === "/map" || state.location.pathname.startsWith("/map/"),
+  });
 
   useEffect(() => {
     const { data: sub } = supabase.auth.onAuthStateChange((event) => {
@@ -118,12 +124,21 @@ function Shell() {
   }
 
   return (
-    <div className="mobile-shell lg:pl-[var(--sidebar-w)]">
+    <div className={`mobile-shell ${mapShell ? "map-shell " : ""}lg:pl-[var(--sidebar-w)]`}>
       <DesktopSidebar role={profile.role} />
       <div className="lg:mx-auto lg:w-full lg:max-w-7xl">
         <Outlet />
       </div>
-      {!immersive && <BottomTabs role={profile.role} />}
+      {/* /map forces a dark surface; the fixed tab bar sits outside the page's `.dark`
+          wrapper, so scope the same tokens around it for the map route only. */}
+      {!immersive &&
+        (mapShell ? (
+          <div className="dark">
+            <BottomTabs role={profile.role} />
+          </div>
+        ) : (
+          <BottomTabs role={profile.role} />
+        ))}
     </div>
   );
 }
