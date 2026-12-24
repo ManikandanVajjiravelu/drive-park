@@ -101,6 +101,17 @@ const FALLBACK_HEADER_BOTTOM = 366;
 const MAP_CONTROL_BUTTON =
   "grid h-11 w-11 place-items-center rounded-full bg-card/95 text-foreground shadow-lg ring-1 ring-border/60 backdrop-blur transition active:scale-95";
 
+/** Mobile map-controls geometry (must match the 44px buttons + gap-2 classes in the JSX). */
+const MAP_CONTROL_SIZE = 44;
+const MAP_CONTROLS_GAP = 8;
+const MAP_CONTROLS_STACK_HEIGHT = 3 * MAP_CONTROL_SIZE + 2 * MAP_CONTROLS_GAP; // 148
+const MAP_CONTROLS_BOTTOM_GAP = 16; // the previous bottom-4 anchor
+const MAP_CONTROLS_CARD_GAP = 8;
+const MAP_CONTROLS_TABS_GAP = 4;
+/** Header card / BottomTabs selectors used to measure the controls' safe band. */
+const HEADER_CARD_SELECTOR = "[data-map-header-card]";
+const BOTTOM_TABS_SELECTOR = 'nav[aria-label="Main"]';
+
 export type PinLabelInput = {
   /** The price text already shown on the pin, e.g. "₹50" or "₹100". */
   priceText: string;
@@ -185,6 +196,54 @@ export function selectedPinPanDelta({
   return pinY - target;
 }
 
+export type MapControlsPlacement = {
+  /** Top of the controls cluster, in map-pane pixels. */
+  top: number;
+  /** True when the vertical stack cannot fit between the card and BottomTabs. */
+  horizontal: boolean;
+};
+
+/**
+ * Place the three mobile map controls (44px buttons) so all are fully visible between the
+ * floating header card and BottomTabs. Preferred: the bottom-right vertical stack (148px),
+ * raised until its top is at least 8px below the card and kept at least 4px above the tabs.
+ * Real phones lose height to browser chrome; when the vertical stack cannot fit, fall back
+ * to a horizontal 3-button row at the bottom-right (44px tall), which still keeps all three
+ * buttons on screen. Returns null for non-finite/non-positive geometry (CSS bottom-4 fallback).
+ */
+export function placeMapControls({
+  mapHeight,
+  cardBottom,
+  tabsTop,
+}: {
+  mapHeight: number;
+  cardBottom: number;
+  tabsTop: number;
+}): MapControlsPlacement | null {
+  if (
+    !Number.isFinite(mapHeight) ||
+    mapHeight <= 0 ||
+    !Number.isFinite(cardBottom) ||
+    !Number.isFinite(tabsTop)
+  ) {
+    return null;
+  }
+  const minTop = cardBottom + MAP_CONTROLS_CARD_GAP;
+  const maxBottom = tabsTop - MAP_CONTROLS_TABS_GAP;
+  // 1) Preferred vertical stack, raised only as far as the card requires.
+  const verticalTop = Math.max(
+    mapHeight - MAP_CONTROLS_BOTTOM_GAP - MAP_CONTROLS_STACK_HEIGHT,
+    minTop,
+  );
+  if (verticalTop + MAP_CONTROLS_STACK_HEIGHT <= maxBottom) {
+    return { top: verticalTop, horizontal: false };
+  }
+  // 2) Not enough vertical room: a single 44px row between card and tabs.
+  const rowTop = Math.max(mapHeight - MAP_CONTROLS_BOTTOM_GAP - MAP_CONTROL_SIZE, minTop);
+  const clampedRowTop = Math.min(rowTop, maxBottom - MAP_CONTROL_SIZE);
+  return { top: Math.max(0, clampedRowTop), horizontal: true };
+}
+
 /** True only for the page-scoped forced-dark /map shell (never <html class="dark"> or /park). */
 function isScopedShell(element: Element | null): boolean {
   const scope = element?.closest(".dark") ?? null;
@@ -220,6 +279,7 @@ export default function SlotMap({
   windowPrices,
   selectedId,
   onViewportChange,
+  onFitSettled,
   onPinClick,
   onMapClick,
   onLocate,
@@ -255,6 +315,13 @@ export default function SlotMap({
   selectedId?: string | null;
   /** Where the camera settled. Reporting only — this never triggers a search. */
   onViewportChange?: (viewport: MapViewport) => void;
+  /**
+   * The programmatic fit's own idle: the camera centre after the fit settles. Unlike
+   * onViewportChange this fires even inside the programmatic suppression window, so the
+   * caller can re-baseline "search this area" after a fit and never mistake the fit's
+   * camera movement for a user pan. Omitted by /park.
+   */
+  onFitSettled?: (viewport: MapViewport) => void;
   onPinClick?: (id: string) => void;
   /** A tap on empty map: the caller uses it to dismiss the selected-space sheet. */
   onMapClick?: () => void;
@@ -273,15 +340,21 @@ export default function SlotMap({
   const hereMarkerRef = useRef<google.maps.Marker | null>(null);
   const hereCircleRef = useRef<google.maps.Circle | null>(null);
   const lastFitKeyRef = useRef<string | null>(null);
+  /** A fit has moved the camera and its own idle has not been reported yet. */
+  const fitIdlePendingRef = useRef(false);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState<null | "load" | "auth">(null);
   const [attempt, setAttempt] = useState(0);
+  const [controlsPlacement, setControlsPlacement] = useState<MapControlsPlacement | null>(null);
+  const hasLocate = Boolean(onLocate);
   // Latest requested center, applied whenever the map becomes ready.
   const centerRef = useRef(center);
   centerRef.current = center;
   // Callbacks live in refs so the map and its listeners are created exactly once.
   const onViewportChangeRef = useRef(onViewportChange);
   onViewportChangeRef.current = onViewportChange;
+  const onFitSettledRef = useRef(onFitSettled);
+  onFitSettledRef.current = onFitSettled;
   const onDestinationChangeRef = useRef(onDestinationChange);
   onDestinationChangeRef.current = onDestinationChange;
   const onUserGestureRef = useRef(onUserGesture);
@@ -351,16 +424,38 @@ export default function SlotMap({
           onMapClickRef.current?.();
         });
 
-        mapRef.current.addListener("idle", () => {
-          if (Date.now() < suppressIdleUntil.current) return;
+        // The fit's own idle is the only camera move that establishes the "search this
+        // area" baseline. It is reported separately (and even inside the suppression
+        // window), so a programmatic fit can never be mistaken for a user pan.
+        const reportFitSettled = () => {
+          fitIdlePendingRef.current = false;
+          suppressIdleUntil.current = 0;
           const at = mapRef.current?.getCenter();
           if (!at) return;
+          const next = { lat: at.lat(), lng: at.lng() };
+          if (onFitSettledRef.current) onFitSettledRef.current(next);
+          else onViewportChangeRef.current?.(next);
+        };
+
+        mapRef.current.addListener("idle", () => {
+          const at = mapRef.current?.getCenter();
+          if (!at) return;
+          if (fitIdlePendingRef.current) {
+            reportFitSettled();
+            return;
+          }
+          if (Date.now() < suppressIdleUntil.current) return;
           onViewportChangeRef.current?.({ lat: at.lat(), lng: at.lng() });
         });
 
         // A real drag always counts as the driver moving the camera. zoom_changed also fires
         // for our own fit/centre calls, so it is ignored inside the programmatic window.
-        mapRef.current.addListener("dragstart", () => onUserGestureRef.current?.());
+        // If the driver grabs the map before the fit's idle lands, treat the current camera
+        // as the settled fit baseline first, then count the drag as a user gesture.
+        mapRef.current.addListener("dragstart", () => {
+          if (fitIdlePendingRef.current) reportFitSettled();
+          onUserGestureRef.current?.();
+        });
         mapRef.current.addListener("zoom_changed", () => {
           if (Date.now() < suppressIdleUntil.current) return;
           onUserGestureRef.current?.();
@@ -405,6 +500,7 @@ export default function SlotMap({
   function retry() {
     resetGoogleMapsLoader();
     lastFitKeyRef.current = null;
+    fitIdlePendingRef.current = false;
     setLoadError(null);
     setAttempt((n) => n + 1);
   }
@@ -511,6 +607,7 @@ export default function SlotMap({
     const fitKey = `${fitRequest.id}|${padding.top}|${padding.bottom}`;
     if (lastFitKeyRef.current === fitKey) return;
     lastFitKeyRef.current = fitKey;
+    fitIdlePendingRef.current = true;
 
     markProgrammaticMove();
     if (fitRequest.points.length === 0) {
@@ -695,6 +792,68 @@ export default function SlotMap({
     }
   }, [selectedId, ready, fitPadding]);
 
+  /**
+   * Keep the mobile controls fully visible between the floating header card and
+   * BottomTabs. The header card's own rect is authoritative (fresh, no 150ms fitPadding
+   * debounce lag); fitPadding.top - 16 is the measured fallback, then a static card bottom.
+   * BottomTabs is measured directly. Re-measure on card/root/tabs resize, orientation, and
+   * sheet open/close. A hidden map pane (List view) clears the placement (CSS fallback).
+   */
+  useEffect(() => {
+    if (!hasLocate) return;
+    const root = mapEl.current;
+    if (!root) return;
+
+    const measure = () => {
+      const el = mapEl.current;
+      if (!el) return;
+      const rootRect = el.getBoundingClientRect();
+      if (rootRect.height <= 0) {
+        setControlsPlacement(null);
+        return;
+      }
+      const headerEl = document.querySelector<HTMLElement>(HEADER_CARD_SELECTOR);
+      const headerRect = headerEl?.getBoundingClientRect();
+      const cardBottom =
+        headerRect && headerRect.height > 0
+          ? Math.max(0, headerRect.bottom - rootRect.top)
+          : fitPadding
+            ? Math.max(0, fitPadding.top - 16)
+            : FALLBACK_HEADER_BOTTOM;
+      const tabsEl = document.querySelector<HTMLElement>(BOTTOM_TABS_SELECTOR);
+      const tabsRect = tabsEl?.getBoundingClientRect();
+      const tabsTop =
+        tabsRect && tabsRect.height > 0 ? tabsRect.top - rootRect.top : rootRect.height + 72;
+      const next = placeMapControls({
+        mapHeight: rootRect.height,
+        cardBottom,
+        tabsTop,
+      });
+      setControlsPlacement((prev) =>
+        prev?.top === next?.top && prev?.horizontal === next?.horizontal ? prev : next,
+      );
+    };
+
+    measure();
+    const observers: ResizeObserver[] = [];
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(measure);
+      observer.observe(root);
+      const tabsEl = document.querySelector<HTMLElement>(BOTTOM_TABS_SELECTOR);
+      if (tabsEl) observer.observe(tabsEl);
+      const headerEl = document.querySelector<HTMLElement>(HEADER_CARD_SELECTOR);
+      if (headerEl) observer.observe(headerEl);
+      observers.push(observer);
+    }
+    window.addEventListener("resize", measure);
+    window.addEventListener("orientationchange", measure);
+    return () => {
+      for (const observer of observers) observer.disconnect();
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("orientationchange", measure);
+    };
+  }, [hasLocate, fitPadding, selectedId]);
+
   // The map-error copy starts below the floating card on the mobile /map shell: use the
   // measured fit padding (card bottom + 16) and a static fallback before measurement.
   // Desktop and /park stay centered; the overlay scrolls if the content is taller than
@@ -763,7 +922,10 @@ export default function SlotMap({
         <div
           role="group"
           aria-label="Map controls"
-          className="absolute right-3 bottom-4 z-20 flex flex-col gap-2 lg:hidden"
+          className={`absolute right-3 z-20 flex gap-2 lg:hidden ${
+            controlsPlacement ? "" : "bottom-4"
+          } ${controlsPlacement?.horizontal ? "flex-row" : "flex-col"}`}
+          style={controlsPlacement ? { top: controlsPlacement.top } : undefined}
         >
           <button
             type="button"

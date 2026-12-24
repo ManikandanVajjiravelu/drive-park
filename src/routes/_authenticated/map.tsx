@@ -39,6 +39,7 @@ import {
 import { priceSliderRange } from "@/lib/google-maps";
 import {
   activeFilterCount,
+  areaPillEligible,
   chipStates,
   chipsToFilterPatch,
   facetCounts,
@@ -46,7 +47,6 @@ import {
   isValidDuration,
   matchesFilters,
   sortForMap,
-  viewportMoved,
   walkTimeLabel,
   defaultWindowQuery,
   nearestAvailablePoints,
@@ -222,9 +222,12 @@ function MapPage() {
   const [sortMode, setSortMode] = useState<MapSortMode>("best");
   const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
 
-  // Camera and the area the driver last searched, for the "search this area" pill.
+  // Camera and the "search this area" gate. The pill only appears after a real user
+  // pan/zoom: pillBaseline is the post-fit camera centre (or the search anchor until a fit
+  // settles), and userMovedSinceFit stops the programmatic fit from ever counting as a pan.
   const [viewport, setViewport] = useState<LatLng | null>(null);
-  const [lastSearchedViewport, setLastSearchedViewport] = useState<LatLng | null>(null);
+  const [pillBaseline, setPillBaseline] = useState<LatLng | null>(null);
+  const [userMovedSinceFit, setUserMovedSinceFit] = useState(false);
   const [showAreaPill, setShowAreaPill] = useState(false);
 
   // "When?" time-window search.
@@ -512,7 +515,10 @@ function MapPage() {
   function beginSearch(next: WindowQuery) {
     searchStartedAtRef.current = Date.now();
     pannedSinceSearchRef.current = false;
-    setLastSearchedViewport({ lat: next.lat, lng: next.lng });
+    // Anchor as a provisional baseline; the fit's own idle replaces it with the fitted
+    // camera centre (and a fit withheld by a pan keeps this anchor fallback).
+    setPillBaseline({ lat: next.lat, lng: next.lng });
+    setUserMovedSinceFit(false);
     setShowAreaPill(false);
     setWin(next);
   }
@@ -566,7 +572,8 @@ function MapPage() {
   function searchThisArea() {
     if (!win || search.isFetching) return;
     const point = viewport ?? { lat: anchor[0], lng: anchor[1] };
-    setLastSearchedViewport(point);
+    setPillBaseline(point);
+    setUserMovedSinceFit(false);
     setShowAreaPill(false);
     if (destination) {
       // Destination stays the anchor: same parameters, one explicit re-request.
@@ -577,23 +584,37 @@ function MapPage() {
     else setWin({ ...win, lat: point.lat, lng: point.lng });
   }
 
-  // Debounce the offer: only a camera that stayed put for a moment counts as a pan.
+  // Debounce the offer: only a camera the driver actually moved (never the programmatic
+  // fit) that stayed put for a moment counts as a pan.
   useEffect(() => {
-    if (!win || !viewport || search.isFetching) {
-      setShowAreaPill(false);
-      return;
-    }
-    if (!viewportMoved(viewport, lastSearchedViewport)) {
+    if (
+      !areaPillEligible({
+        windowActive,
+        fetching: search.isFetching,
+        userMovedSinceFit,
+        viewport,
+        baseline: pillBaseline,
+      })
+    ) {
       setShowAreaPill(false);
       return;
     }
     const timer = setTimeout(() => setShowAreaPill(true), AREA_PILL_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [win, viewport, lastSearchedViewport, search.isFetching]);
+  }, [windowActive, search.isFetching, userMovedSinceFit, viewport, pillBaseline]);
 
   const handleViewportChange = useCallback((next: LatLng) => setViewport(next), []);
+  const handleFitSettled = useCallback((next: LatLng) => {
+    // The fit moved the camera programmatically: that centre becomes the new baseline,
+    // and only a real gesture after this point may offer "Search this area".
+    setUserMovedSinceFit(false);
+    setPillBaseline(next);
+    setViewport(next);
+    setShowAreaPill(false);
+  }, []);
   const handleUserGesture = useCallback(() => {
     if (Date.now() >= searchStartedAtRef.current) pannedSinceSearchRef.current = true;
+    setUserMovedSinceFit(true);
   }, []);
 
   // Fit once per window search, after its results land. The key includes the view so a
@@ -908,6 +929,7 @@ function MapPage() {
       */}
       <div
         ref={headerCardRef}
+        data-map-header-card="true"
         className={`${
           view === "map"
             ? "absolute inset-x-3 top-[5rem] z-30 lg:static lg:inset-auto lg:z-auto"
@@ -1321,6 +1343,7 @@ function MapPage() {
                 selectedId={selectedSlotId}
                 onPinClick={selectSlot}
                 onViewportChange={handleViewportChange}
+                onFitSettled={handleFitSettled}
                 onMapClick={() => setSelectedSlotId(null)}
                 onLocate={() => locate(true)}
               />
