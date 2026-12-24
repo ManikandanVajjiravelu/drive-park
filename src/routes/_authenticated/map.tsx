@@ -391,6 +391,10 @@ function MapPage() {
     () => sorted.find((s) => s.id === selectedSlotId) ?? null,
     [sorted, selectedSlotId],
   );
+  // While the mobile bottom sheet is open, the floating header card shrinks to its context
+  // rows (title + destination summary) so the sheet clears the card; desktop keeps the
+  // full header via the lg: overrides, and closing the sheet restores everything.
+  const compactCard = selectedSlot !== null;
 
   // Leaving the map (List view) dismisses the sheet instead of resurrecting it later.
   useEffect(() => {
@@ -961,7 +965,12 @@ function MapPage() {
               </span>
             </div>
             <button
-              onClick={() => clearDestination()}
+              onClick={() => {
+                // Dismiss the sheet first so the re-search fit runs with the full-card
+                // measurement and the full header returns.
+                setSelectedSlotId(null);
+                clearDestination();
+              }}
               aria-label="Clear destination"
               className="min-h-9 px-2 text-muted-foreground font-semibold"
             >
@@ -971,7 +980,9 @@ function MapPage() {
         )}
 
         {!destination && recents.length > 0 && (
-          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+          <div
+            className={`${compactCard ? "hidden lg:flex" : "flex"} mt-2 flex-wrap items-center gap-1.5 text-xs`}
+          >
             <span className="text-muted-foreground font-semibold text-[10px] uppercase tracking-wider">
               Recent
             </span>
@@ -1002,7 +1013,13 @@ function MapPage() {
           </div>
         )}
 
-        <div className="mt-2.5 lg:flex lg:items-end lg:gap-3">
+        <div
+          className={
+            compactCard
+              ? "hidden lg:mt-2.5 lg:flex lg:items-end lg:gap-3"
+              : "mt-2.5 lg:flex lg:items-end lg:gap-3"
+          }
+        >
           <div className="min-w-0 lg:flex-1">
             <form
               className="flex flex-wrap items-end gap-1.5 text-xs lg:gap-2"
@@ -1150,7 +1167,7 @@ function MapPage() {
           <div className="mt-2.5 lg:hidden">{chipsRow}</div>
         </div>
 
-        {showFilters && (
+        {!compactCard && showFilters && (
           <div
             aria-live="polite"
             className="mt-3 max-h-[55dvh] space-y-3 overflow-y-auto pr-1 text-xs animate-in fade-in slide-in-from-top-2 duration-200 lg:grid lg:max-h-none lg:grid-cols-2 lg:gap-x-8 lg:gap-y-4 lg:space-y-0 lg:overflow-visible lg:pr-0 xl:grid-cols-3"
@@ -1271,7 +1288,7 @@ function MapPage() {
         {truncated && (
           <p
             role="status"
-            className="mt-2.5 rounded-xl border border-border/60 bg-muted px-3 py-2 text-xs font-semibold text-muted-foreground"
+            className={`${compactCard ? "hidden lg:block " : ""}mt-2.5 rounded-xl border border-border/60 bg-muted px-3 py-2 text-xs font-semibold text-muted-foreground`}
           >
             Showing the nearest {SEARCH_RESULT_CAP} — narrow your search
           </p>
