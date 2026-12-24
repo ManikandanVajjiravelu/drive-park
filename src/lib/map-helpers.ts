@@ -46,6 +46,30 @@ export function viewportMoved(
   return distanceMetres(next, last) > toleranceM;
 }
 
+export type AreaPillGate = {
+  /** A window search is active and successful (not errored/cleared). */
+  windowActive: boolean;
+  /** The search request is in flight. */
+  fetching: boolean;
+  /** A real user drag/zoom has happened since the fit settled (or the search began). */
+  userMovedSinceFit: boolean;
+  /** Latest camera centre reported by the map. */
+  viewport: LatLng | null | undefined;
+  /** Post-fit camera centre; the search anchor until a fit settles, or if the fit is withheld. */
+  baseline: LatLng | null | undefined;
+};
+
+/**
+ * The "Search this area" offer is only for a camera the driver moved themselves. After a
+ * window search the programmatic fit changes the viewport, and that must never count: the
+ * pill is eligible only for an active, settled search, after a real user gesture since the
+ * fit, and when the camera moved more than VIEWPORT_TOLERANCE_M from the post-fit baseline.
+ */
+export function areaPillEligible(gate: AreaPillGate): boolean {
+  if (!gate.windowActive || gate.fetching || !gate.userMovedSinceFit) return false;
+  return viewportMoved(gate.viewport, gate.baseline);
+}
+
 /** The driver's walking speed used for the short-distance walk estimate. */
 export const WALK_METRES_PER_MINUTE = 80;
 
