@@ -196,6 +196,36 @@ export function selectedPinPanDelta({
   return pinY - target;
 }
 
+export type SheetPanHeaderInput = {
+  /** Live header-card bottom in map-pane pixels (the compact card while the sheet is open). */
+  headerCardBottom?: number | null;
+  /** Measured fitPadding.top; while the sheet is open it can still hold the full-card value. */
+  fitPaddingTop?: number | null;
+};
+
+/**
+ * Header-card bottom for the sheet-aware pin pan. While the sheet is open the floating card
+ * is compact, so the live header-card rect wins; fitPadding measurement is paused while the
+ * sheet is open and may still hold the full-card value. Fall back to fitPadding.top - 16,
+ * then the static card bottom.
+ */
+export function sheetPanHeaderBottom({
+  headerCardBottom,
+  fitPaddingTop,
+}: SheetPanHeaderInput): number {
+  if (
+    typeof headerCardBottom === "number" &&
+    Number.isFinite(headerCardBottom) &&
+    headerCardBottom > 0
+  ) {
+    return headerCardBottom;
+  }
+  if (typeof fitPaddingTop === "number" && Number.isFinite(fitPaddingTop)) {
+    return Math.max(0, fitPaddingTop - 16);
+  }
+  return FALLBACK_HEADER_BOTTOM;
+}
+
 export type MapControlsPlacement = {
   /** Top of the controls cluster, in map-pane pixels. */
   top: number;
@@ -768,11 +798,23 @@ export default function SlotMap({
         // offsetHeight (not rect.top) avoids the slide-in transform while the sheet animates.
         const pinY = pinScreenY(map, position, mapRect.height);
         if (pinY != null) {
+          // The card is compact while the sheet is open, but fitPadding is paused at the
+          // full-card value — use the live header rect so the band sits between the compact
+          // card bottom and the sheet top.
+          const headerEl = document.querySelector<HTMLElement>(HEADER_CARD_SELECTOR);
+          const headerRect = headerEl?.getBoundingClientRect();
+          const headerBottom = sheetPanHeaderBottom({
+            headerCardBottom:
+              headerRect && headerRect.height > 0
+                ? Math.max(0, headerRect.bottom - mapRect.top)
+                : null,
+            fitPaddingTop: fitPadding ? fitPadding.top : null,
+          });
           const delta = selectedPinPanDelta({
             pinY,
             mapHeight: mapRect.height,
             sheetTop: mapRect.height - sheet.offsetHeight,
-            headerBottom: fitPadding ? Math.max(0, fitPadding.top - 16) : FALLBACK_HEADER_BOTTOM,
+            headerBottom,
             pinHeight: SELECTED_PIN_HEIGHT,
           });
           if (Math.abs(delta) >= 1) {
