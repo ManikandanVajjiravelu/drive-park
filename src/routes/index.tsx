@@ -91,11 +91,17 @@ function Landing() {
 
       <div className="px-6 pt-6 pb-8 space-y-3">
         <Link
-          to="/auth"
-          search={{ mode: "signup" }}
+          to="/park"
           className="block w-full rounded-2xl bg-primary py-4 text-center font-bold text-primary-foreground shadow-lg shadow-primary/25"
         >
-          Get started — it&apos;s free
+          Find parking — no account needed
+        </Link>
+        <Link
+          to="/auth"
+          search={{ mode: "signup", next: "/add-slot" }}
+          className="block w-full rounded-2xl border-2 border-foreground/10 py-4 text-center font-semibold"
+        >
+          List your parking space
         </Link>
         <Link
           to="/auth"
