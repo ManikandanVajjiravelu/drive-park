@@ -37,24 +37,26 @@ function Landing() {
           />
         </picture>
         <div className="absolute inset-0 hero-scrim" />
-        <div className="relative z-10 flex flex-col h-full px-6 pt-10 pb-8 text-white">
+        <div className="relative z-10 flex flex-col h-full px-6 pt-10 pb-8 text-[color:var(--on-dark)]">
           <div className="flex items-center gap-2 hero-text-shadow">
             <div className="w-9 h-9 rounded-xl bg-accent grid place-items-center text-accent-foreground font-black shadow-lg">
               U
             </div>
-            <span className="text-lg font-black tracking-tight text-white">Usop</span>
-            <ThemeQuickToggle className="ml-auto bg-white/15 text-white backdrop-blur" />
+            <span className="text-lg font-black tracking-tight text-[color:var(--on-dark)]">
+              Usop
+            </span>
+            <ThemeQuickToggle className="ml-auto bg-[color:var(--on-dark-control)] text-[color:var(--on-dark)] backdrop-blur" />
           </div>
 
           <div className="mt-auto hero-text-shadow">
             <span className="chip chip-amber mb-4 shadow-md">India&apos;s parking marketplace</span>
-            <h1 className="text-[2.6rem] leading-[1.05] font-black text-white">
+            <h1 className="text-[2.6rem] leading-[1.05] font-black text-[color:var(--on-dark)]">
               Your space.
               <br />
               <span className="text-accent">Your spot.</span>
               <span className="sr-only"> — Usop, India's parking marketplace</span>
             </h1>
-            <p className="mt-3 text-white text-[15px] max-w-xs">
+            <p className="mt-3 text-[color:var(--on-dark)] text-[15px] max-w-xs">
               Book parking in seconds — or list your driveway and earn every month.
             </p>
           </div>

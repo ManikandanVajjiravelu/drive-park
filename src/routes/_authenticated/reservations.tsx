@@ -427,19 +427,19 @@ function ActiveCard({
       <div className="mt-2 grid grid-cols-3 gap-2">
         <button
           onClick={() => onExtend(r, 15)}
-          className="rounded-xl border border-black py-2 text-xs font-semibold"
+          className="rounded-xl border border-border py-2 text-xs font-semibold"
         >
           +15 min
         </button>
         <button
           onClick={() => onExtend(r, 30)}
-          className="rounded-xl border border-black py-2 text-xs font-semibold"
+          className="rounded-xl border border-border py-2 text-xs font-semibold"
         >
           +30 min
         </button>
         <button
           onClick={() => onExtend(r, 60)}
-          className="rounded-xl border border-black py-2 text-xs font-semibold"
+          className="rounded-xl border border-border py-2 text-xs font-semibold"
         >
           +1 hr
         </button>
