@@ -38,7 +38,9 @@ notification (`notifications.type = 'arrival_reminder'`).
 ### Prerequisites
 
 1. Migration `0028_reminder_sent_at.sql` applied to **usop-test first**, then **usop-prod**,
-   via `node scripts/apply-sql.mjs` (never paste statements into a dashboard). The migration
+   via `node scripts/apply-sql.mjs --target=test` then
+   `node scripts/apply-sql.mjs --target=prod --confirm-production` (never paste statements into
+   a dashboard; target guard and production host typing are required — see `docs/WORKFLOW.md`). The migration
    ends with `notify pgrst, 'reload schema'` so PostgREST can call the new RPC on both
    projects. After applying, verify on usop-test that
    `supabaseAdmin.rpc("claim_due_reminders", { now_ts: new Date().toISOString() })` responds

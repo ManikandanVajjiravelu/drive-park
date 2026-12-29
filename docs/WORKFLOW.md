@@ -29,8 +29,16 @@ rest of the early schema still comes from `supabase/migrations`.
 
 1. Apply every migration to usop-test first, check it, then apply it to usop-prod.
 2. Run SQL only through scripts/apply-sql.mjs. Never paste statements into a dashboard by hand.
+   Writes require an explicit target: `--target=test` (localhost or the USOP-TEST pooler host) or
+   `--target=prod --confirm-production` plus typing the production host name. There is no env
+   shortcut, and `--yes` is refused for production. `--dry` only lists files and never connects.
 3. Every `drizzle/migrations/NNNN_name.sql` gets an entry in drizzle/migrations/meta/\_journal.json.
 4. Never edit a migration that has been applied. Add a new migration that corrects it.
+5. Production-specific data repairs and rollbacks are **controlled one-off files**, not migrations:
+   keep them under `scripts/usop-002a/` and run them with `scripts/apply-sql.mjs --target=... --file ...`.
+   They are not recorded in `usop_applied_migrations`; they carry their own transaction and fail
+   closed. Do not add fixture-specific UUID repairs to `drizzle/migrations` (see
+   `docs/usop-002a-remediation.md`).
 
 ## Two Supabase projects
 
