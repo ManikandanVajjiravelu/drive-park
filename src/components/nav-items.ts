@@ -1,4 +1,14 @@
-import { BarChart3, Calendar, ClipboardList, LayoutGrid, Map, User } from "lucide-react";
+import {
+  BarChart3,
+  Calendar,
+  ClipboardList,
+  Home,
+  LayoutGrid,
+  Map,
+  MessageCircle,
+  User,
+  type LucideIcon,
+} from "lucide-react";
 import type { Profile } from "@/lib/queries";
 
 /**
@@ -23,4 +33,58 @@ export type NavItem = (typeof DRIVER_NAV)[number] | (typeof OWNER_NAV)[number];
 
 export function navItemsForRole(role: Profile["role"]): readonly NavItem[] {
   return role === "driver" ? DRIVER_NAV : OWNER_NAV;
+}
+
+/**
+ * Bottom-bar entries. The desktop rail keeps `navItemsForRole` unchanged; only the
+ * driver's mobile nav is the approved 5-tab layout (Home / Bookings / Map / Messages /
+ * Profile). Messages is visible but aria-disabled until 005; it has no route.
+ */
+export type BottomNavItem = {
+  key: string;
+  to?: NavItem["to"] | "/home";
+  icon: LucideIcon;
+  label: string;
+  disabled?: boolean;
+  center?: boolean;
+  /** Exact path prefixes that make this tab current; omitted means `to` + descendants. */
+  activePaths?: readonly string[];
+};
+
+const DRIVER_BOTTOM_NAV: readonly BottomNavItem[] = [
+  { key: "home", to: "/home", icon: Home, label: "Home", activePaths: ["/home"] },
+  {
+    key: "bookings",
+    to: "/reservations",
+    icon: Calendar,
+    label: "Bookings",
+    activePaths: ["/reservations"],
+  },
+  {
+    key: "map",
+    to: "/map",
+    icon: Map,
+    label: "Map",
+    center: true,
+    activePaths: ["/map", "/slot"],
+  },
+  { key: "messages", icon: MessageCircle, label: "Messages", disabled: true, activePaths: [] },
+  {
+    key: "profile",
+    to: "/profile",
+    icon: User,
+    label: "Profile",
+    activePaths: ["/profile", "/verification", "/vehicles"],
+  },
+];
+
+export function bottomNavItemsForRole(role: Profile["role"]): readonly BottomNavItem[] {
+  if (role === "driver") return DRIVER_BOTTOM_NAV;
+  // Owner bottom navigation is unchanged: same tabs, labels, icons and order as before.
+  return navItemsForRole(role).map((item) => ({
+    key: item.to,
+    to: item.to,
+    icon: item.icon,
+    label: item.label,
+  }));
 }

@@ -460,7 +460,7 @@ function SlotDetail() {
               {showFullGate ? "FULL" : "FULL NOW"}
             </span>
           ) : (
-            <span className="flex items-center gap-1 px-3 py-1 rounded-full bg-white/95 text-[10px] font-bold">
+            <span className="flex items-center gap-1 px-3 py-1 rounded-full bg-card text-[10px] font-bold">
               <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" />
               OPEN NOW
             </span>
@@ -569,7 +569,7 @@ function SlotDetail() {
               {scanQrValue ? (
                 <QRCodeSVG value={scanQrValue} size={160} />
               ) : (
-                <span className="block max-w-[10rem] p-3 text-xs text-muted-foreground">
+                <span className="block max-w-[10rem] p-3 text-xs text-[color:var(--on-light-muted)]">
                   Entry pass unavailable — the booking is still confirmed.
                 </span>
               )}
