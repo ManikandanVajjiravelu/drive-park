@@ -4,6 +4,7 @@ import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { canonicalAuthOrigin, safeNextPath } from "@/lib/safe-next";
+import { isHostIntentNext, signupRoleForNext } from "@/lib/auth-intent";
 import { clearDeviceSignInData, sessionCookiePresent } from "@/lib/session";
 import {
   parseSignInProblem,
@@ -84,6 +85,8 @@ async function sessionIsStored(): Promise<boolean> {
 function AuthPage() {
   const search = Route.useSearch();
   const navigate = useNavigate();
+  const nextPath = sanitizeNext(search.next);
+  const hostIntent = isHostIntentNext(nextPath);
   const [mode, setMode] = useState<"signin" | "signup">(search.mode ?? "signin");
   const [method, setMethod] = useState<"password" | "otp">("password");
   const [loading, setLoading] = useState(false);
@@ -92,13 +95,13 @@ function AuthPage() {
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
-  const [role, setRole] = useState<"driver" | "landowner">("driver");
+  // The landing page's "List your parking space" sends next=/add-slot; preselect the host
+  // role for that intent so onboarding doesn't silently create a driver account.
+  const [role, setRole] = useState<"driver" | "landowner">(() => signupRoleForNext(nextPath));
   const [otpSent, setOtpSent] = useState(false);
   const [otp, setOtp] = useState("");
   const [tos, setTos] = useState(false);
-  const [formError, setFormError] = useState<{ message: string; hint: string | null } | null>(
-    null,
-  );
+  const [formError, setFormError] = useState<{ message: string; hint: string | null } | null>(null);
   const [problem, setProblem] = useState<SignInFailureReason | null>(null);
 
   useEffect(() => {
@@ -124,7 +127,11 @@ function AuthPage() {
     window.location.replace("/auth");
   }
 
-  const nextPath = sanitizeNext(search.next);
+  useEffect(() => {
+    // If the visitor switches tabs or arrives again with host intent, default to Host.
+    if (mode === "signup" && hostIntent) setRole("landowner");
+  }, [hostIntent, mode]);
+
   const otpMode = mode === "signin" && method === "otp";
 
   const formValid = otpMode
@@ -280,7 +287,11 @@ function AuthPage() {
           ← Back
         </Link>
         <h1 className="mt-4 text-3xl font-black">
-          {mode === "signup" ? "Create your Usop account" : "Welcome back"}
+          {mode === "signup"
+            ? hostIntent
+              ? "Create your host account"
+              : "Create your Usop account"
+            : "Welcome back"}
         </h1>
       </div>
 
@@ -365,6 +376,7 @@ function AuthPage() {
               <button
                 type="button"
                 onClick={() => setRole("driver")}
+                aria-pressed={role === "driver"}
                 className={`rounded-2xl border-2 p-4 text-left transition ${role === "driver" ? "border-primary bg-primary/10" : "border-border"}`}
               >
                 <div className="font-bold">Driver</div>
@@ -373,12 +385,19 @@ function AuthPage() {
               <button
                 type="button"
                 onClick={() => setRole("landowner")}
+                aria-pressed={role === "landowner"}
                 className={`rounded-2xl border-2 p-4 text-left transition ${role === "landowner" ? "border-primary bg-primary/10" : "border-border"}`}
               >
                 <div className="font-bold">Landowner</div>
                 <div className="text-xs text-muted-foreground">Rent your space</div>
               </button>
             </div>
+            {hostIntent ? (
+              <p className="text-xs text-muted-foreground">
+                Host is preselected for listing your space. You can switch to Driver if you only
+                want to park.
+              </p>
+            ) : null}
             <ValidatedField
               label="Name"
               value={name}
@@ -460,7 +479,9 @@ function AuthPage() {
           {loading
             ? "…"
             : mode === "signup"
-              ? "Create account"
+              ? hostIntent
+                ? "Create host account"
+                : "Create account"
               : otpMode
                 ? otpSent
                   ? "Verify code"

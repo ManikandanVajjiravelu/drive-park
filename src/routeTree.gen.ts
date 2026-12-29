@@ -34,6 +34,7 @@ import { Route as AuthenticatedVehiclesRouteImport } from './routes/_authenticat
 import { Route as AuthenticatedVerificationRouteImport } from './routes/_authenticated/verification'
 import { Route as AuthenticatedWalletRouteImport } from './routes/_authenticated/wallet'
 import { Route as AuthCallbackRouteImport } from './routes/auth.callback'
+import { Route as ParkIdRouteImport } from './routes/park.$id'
 import { Route as ScanTokenRouteImport } from './routes/scan.$token'
 import { Route as AuthenticatedAdminIndexRouteImport } from './routes/_authenticated/admin/index'
 import { Route as AuthenticatedAdminAnnouncementsRouteImport } from './routes/_authenticated/admin/announcements'
@@ -189,6 +190,11 @@ const AuthCallbackRoute = AuthCallbackRouteImport.update({
   path: '/callback',
   getParentRoute: () => AuthRoute,
 } as any)
+const ParkIdRoute = ParkIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => ParkRoute,
+} as any)
 const ScanTokenRoute = ScanTokenRouteImport.update({
   id: '/scan/$token',
   path: '/scan/$token',
@@ -342,7 +348,7 @@ const ApiPublicPaymentsReservationIdStatusRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRouteWithChildren
-  '/park': typeof ParkRoute
+  '/park': typeof ParkRouteWithChildren
   '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
   '/terms': typeof TermsRoute
@@ -364,6 +370,7 @@ export interface FileRoutesByFullPath {
   '/verification': typeof AuthenticatedVerificationRoute
   '/wallet': typeof AuthenticatedWalletRoute
   '/auth/callback': typeof AuthCallbackRoute
+  '/park/$id': typeof ParkIdRoute
   '/scan/$token': typeof ScanTokenRoute
   '/admin/announcements': typeof AuthenticatedAdminAnnouncementsRoute
   '/admin/disputes': typeof AuthenticatedAdminDisputesRoute
@@ -395,7 +402,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRouteWithChildren
-  '/park': typeof ParkRoute
+  '/park': typeof ParkRouteWithChildren
   '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
   '/terms': typeof TermsRoute
@@ -416,6 +423,7 @@ export interface FileRoutesByTo {
   '/verification': typeof AuthenticatedVerificationRoute
   '/wallet': typeof AuthenticatedWalletRoute
   '/auth/callback': typeof AuthCallbackRoute
+  '/park/$id': typeof ParkIdRoute
   '/scan/$token': typeof ScanTokenRoute
   '/admin/announcements': typeof AuthenticatedAdminAnnouncementsRoute
   '/admin/disputes': typeof AuthenticatedAdminDisputesRoute
@@ -449,7 +457,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRouteWithChildren
-  '/park': typeof ParkRoute
+  '/park': typeof ParkRouteWithChildren
   '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
   '/terms': typeof TermsRoute
@@ -471,6 +479,7 @@ export interface FileRoutesById {
   '/_authenticated/verification': typeof AuthenticatedVerificationRoute
   '/_authenticated/wallet': typeof AuthenticatedWalletRoute
   '/auth/callback': typeof AuthCallbackRoute
+  '/park/$id': typeof ParkIdRoute
   '/scan/$token': typeof ScanTokenRoute
   '/_authenticated/admin/announcements': typeof AuthenticatedAdminAnnouncementsRoute
   '/_authenticated/admin/disputes': typeof AuthenticatedAdminDisputesRoute
@@ -526,6 +535,7 @@ export interface FileRouteTypes {
     | '/verification'
     | '/wallet'
     | '/auth/callback'
+    | '/park/$id'
     | '/scan/$token'
     | '/admin/announcements'
     | '/admin/disputes'
@@ -578,6 +588,7 @@ export interface FileRouteTypes {
     | '/verification'
     | '/wallet'
     | '/auth/callback'
+    | '/park/$id'
     | '/scan/$token'
     | '/admin/announcements'
     | '/admin/disputes'
@@ -632,6 +643,7 @@ export interface FileRouteTypes {
     | '/_authenticated/verification'
     | '/_authenticated/wallet'
     | '/auth/callback'
+    | '/park/$id'
     | '/scan/$token'
     | '/_authenticated/admin/announcements'
     | '/_authenticated/admin/disputes'
@@ -665,7 +677,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRouteWithChildren
-  ParkRoute: typeof ParkRoute
+  ParkRoute: typeof ParkRouteWithChildren
   PrivacyRoute: typeof PrivacyRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   TermsRoute: typeof TermsRoute
@@ -860,6 +872,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/auth/callback'
       preLoaderRoute: typeof AuthCallbackRouteImport
       parentRoute: typeof AuthRoute
+    }
+    '/park/$id': {
+      id: '/park/$id'
+      path: '/$id'
+      fullPath: '/park/$id'
+      preLoaderRoute: typeof ParkIdRouteImport
+      parentRoute: typeof ParkRoute
     }
     '/scan/$token': {
       id: '/scan/$token'
@@ -1147,11 +1166,21 @@ const AuthRouteChildren: AuthRouteChildren = {
 
 const AuthRouteWithChildren = AuthRoute._addFileChildren(AuthRouteChildren)
 
+interface ParkRouteChildren {
+  ParkIdRoute: typeof ParkIdRoute
+}
+
+const ParkRouteChildren: ParkRouteChildren = {
+  ParkIdRoute: ParkIdRoute,
+}
+
+const ParkRouteWithChildren = ParkRoute._addFileChildren(ParkRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRouteWithChildren,
-  ParkRoute: ParkRoute,
+  ParkRoute: ParkRouteWithChildren,
   PrivacyRoute: PrivacyRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   TermsRoute: TermsRoute,

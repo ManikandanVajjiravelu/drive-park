@@ -8,11 +8,7 @@ import { PublicHeader } from "@/components/PublicHeader";
 import SlotMap from "@/components/SlotMap";
 import { VerifiedHostBadge } from "@/components/VerifiedHostBadge";
 import { DURATION_LIMITS } from "@/lib/bookings.schema";
-import {
-  WINDOW_OUTSIDE_LABEL,
-  isValidDuration,
-  validateArriveValue,
-} from "@/lib/map-helpers";
+import { WINDOW_OUTSIDE_LABEL, isValidDuration, validateArriveValue } from "@/lib/map-helpers";
 import {
   publicSlotsQueryKey,
   resolveSlotsAnchor,
@@ -23,7 +19,6 @@ import type { QuoteReason } from "@/lib/quote";
 import { listPublicSlotsFn } from "@/lib/public-slots.functions";
 import type { PublicSlot } from "@/lib/public-slots";
 import type { Slot } from "@/lib/queries";
-import { safeNextPath } from "@/lib/safe-next";
 import { searchSlotsForWindow } from "@/lib/search.functions";
 
 const CHENNAI: [number, number] = [13.05, 80.24];
@@ -237,14 +232,16 @@ function PublicMapPage() {
   const openCount = windowActive
     ? slots.reduce((count, slot) => count + (results.get(slot.id)?.available ? 1 : 0), 0)
     : 0;
-  const outsideCount = windowActive
-    ? slots.filter((slot) => !results.get(slot.id)).length
-    : 0;
+  const outsideCount = windowActive ? slots.filter((slot) => !results.get(slot.id)).length : 0;
 
-  // Nothing here needs an account: booking is the only step that does. `next` is
-  // validated as a same-origin path before it is handed to /auth.
-  function goSignIn(next: string) {
-    navigate({ to: "/auth", search: { next: safeNextPath(next) ?? "/park" } });
+  // Public details + availability + duration selection happen before any account step.
+  // The current arrival/length are carried into the public detail page.
+  function openSlot(id: string) {
+    navigate({
+      to: "/park/$id",
+      params: { id },
+      search: { arrive, length, rate: "hourly" },
+    });
   }
 
   function handleDestinationChange(pick: { lat: number; lng: number; label: string }) {
@@ -275,7 +272,8 @@ function PublicMapPage() {
 
       {/* Pin taps happen on a canvas, so the page state is announced in text. */}
       <p role="status" aria-live="polite" className="sr-only" data-testid="public-map-status">
-        {statusText} {destination ? `Destination: ${destination.label}.` : "No destination selected."}
+        {statusText}{" "}
+        {destination ? `Destination: ${destination.label}.` : "No destination selected."}
         {!destination && location ? " Using your location." : ""}
         {win ? " Time search active." : ""}
       </p>
@@ -423,11 +421,11 @@ function PublicMapPage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => goSignIn(`/slot/${slot.id}`)}
-                  aria-label={`Book ${slot.name}`}
+                  onClick={() => openSlot(slot.id)}
+                  aria-label={`View details for ${slot.name}`}
                   className="min-h-11 shrink-0 rounded-full bg-primary px-4 text-xs font-bold text-primary-foreground"
                 >
-                  Book
+                  View details
                 </button>
               </li>
             );
@@ -467,8 +465,9 @@ function PublicMapPage() {
                     : windowPrices.get(selected.id)!.reasonText
                   : null
               }
-              onOpen={() => goSignIn(`/slot/${selected.id}`)}
+              onOpen={() => openSlot(selected.id)}
               onClose={() => setSelectedId(null)}
+              openLabel="View details"
             />
           )}
         </div>
