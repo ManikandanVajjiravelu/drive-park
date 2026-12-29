@@ -39,3 +39,10 @@ dist-ssr
 .env.*
 !.env.example
 .rea-spothero/
+
+# Local tooling / editor config
+.agents/
+.clinerules
+.qwen/
+skills-lock.json
+*.bak
