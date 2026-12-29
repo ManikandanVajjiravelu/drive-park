@@ -38,30 +38,76 @@ test.describe("public map", () => {
     await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
   });
 
-  test("the map is browsable in a list, and Book is what asks for an account", async ({ page }) => {
+  test("landing prioritizes guest discovery and preselects host signup", async ({ page }) => {
+    await page.goto("/");
+    const findParking = page.getByRole("link", { name: /Find parking/ });
+    await expect(findParking).toBeVisible();
+    await expect(findParking).toHaveAttribute("href", "/park");
+
+    await page.getByRole("link", { name: "List your parking space" }).click();
+    await page.waitForURL((u) => u.pathname.startsWith("/auth"), { timeout: 20_000 });
+    const url = new URL(page.url());
+    expect(url.searchParams.get("mode")).toBe("signup");
+    expect(url.searchParams.get("next")).toBe("/add-slot");
+    // A cold dev server compiles the auth route on first visit; allow that first paint.
+    await expect(page.getByRole("heading", { name: "Create your host account" })).toBeVisible({
+      timeout: 20_000,
+    });
+    const hostRole = page.getByRole("button", { name: /Landowner/ });
+    await expect(hostRole).toHaveAttribute("aria-pressed", "true", { timeout: 20_000 });
+    await expect(page.getByRole("button", { name: "Create host account" })).toBeVisible({
+      timeout: 20_000,
+    });
+  });
+
+  test("a guest views public details, picks duration, then signs in with the space preserved", async ({
+    page,
+  }) => {
     await page.route(/maps\.googleapis\.com/, (r) => r.abort());
     await page.goto("/park");
 
     const status = page.getByTestId("public-map-status");
     await expect(status).toContainText(/spaces shown\./, { timeout: 20_000 });
-    
+
     // Skip this test if the database is empty so CI does not fail.
     const statusText = await status.textContent();
     if (statusText?.startsWith("0 ")) {
-      test.skip(true, "Skipping Book test because the test database has 0 spaces.");
+      test.skip(true, "Skipping guest detail test because the test database has 0 spaces.");
     }
 
     await page.getByRole("button", { name: "List" }).click();
-    const book = page.getByRole("button", { name: /^Book / }).first();
-    await expect(book).toBeVisible({ timeout: 20_000 });
-    await book.click();
+    const view = page.getByRole("button", { name: /^View details for / }).first();
+    await expect(view).toBeVisible({ timeout: 20_000 });
+    await view.click();
 
-    await page.waitForURL((u) => u.pathname.startsWith("/auth"));
+    await page.waitForURL((u) => /^\/park\/[0-9a-f-]+$/i.test(u.pathname), { timeout: 20_000 });
+    const slotId = new URL(page.url()).pathname.split("/").pop();
+    await expect(page.getByRole("heading", { name: /Choose your time/ })).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByText(/Exact address and entry details/)).toBeVisible({
+      timeout: 20_000,
+    });
+
+    // Public details and duration selection work signed out. No address/access text is
+    // present; the guest only sees the allow-listed public fields.
+    await expect(page.getByText(/full address|access instructions/i)).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Daily", exact: true }).click();
+    await page.getByLabel(/Length \(days\)/).fill("3");
+    await page.getByRole("button", { name: /Continue to book/ }).click({ timeout: 20_000 });
+
+    await page.waitForURL((u) => u.pathname.startsWith("/auth"), { timeout: 20_000 });
     const next = new URL(page.url()).searchParams.get("next");
-    expect(next?.startsWith("/slot/")).toBe(true);
+    expect(next).toBeTruthy();
     // A relative path only: no scheme, no protocol-relative host.
     expect(next?.startsWith("/")).toBe(true);
     expect(next?.startsWith("//")).toBe(false);
+    const nextUrl = new URL(next!, "https://usop.local");
+    expect(nextUrl.pathname).toBe(`/slot/${slotId}`);
+    expect(nextUrl.searchParams.get("rate")).toBe("daily");
+    expect(nextUrl.searchParams.get("length")).toBe("3");
+    expect(nextUrl.searchParams.get("start")).toBeTruthy();
   });
 
   test("the window form is visible signed-out and Search is wired", async ({ page }) => {
@@ -143,9 +189,7 @@ test.describe("public map", () => {
         () =>
           bodies.some(
             (body) =>
-              body.includes('"limit"') &&
-              body.includes("13.0827") &&
-              body.includes("80.2707"),
+              body.includes('"limit"') && body.includes("13.0827") && body.includes("80.2707"),
           ),
         { timeout: 15_000 },
       )

@@ -38,6 +38,8 @@ export type MapSlotSheetProps = {
   onOpen: () => void;
   onClose: () => void;
   className?: string;
+  /** Legacy CTA label. Defaults to "Book now"; /park uses "View details" for guest-first discovery. */
+  openLabel?: string;
   /** `legacy` keeps /park unchanged; `discovery` renders the richer /map sheet. */
   mode?: "legacy" | "discovery";
   rating?: number | null;
@@ -65,6 +67,7 @@ export function MapSlotSheet({
   onOpen,
   onClose,
   className,
+  openLabel = "Book now",
   mode = "legacy",
   rating,
   reviewCount,
@@ -254,7 +257,7 @@ export function MapSlotSheet({
             onClick={onOpen}
             className="min-h-11 flex-1 rounded-2xl bg-primary py-3 text-sm font-bold text-primary-foreground shadow-lg"
           >
-            Book now
+            {openLabel}
           </button>
         </div>
       </div>
