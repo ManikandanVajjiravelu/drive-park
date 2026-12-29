@@ -237,7 +237,7 @@ function SlotDetail() {
   }, [vehicles, vehicleId]);
 
   if (isLoading) return <div className="p-6 text-sm text-muted-foreground">Loading…</div>;
-  if (!slot) return <div className="p-6">Slot not found</div>;
+  if (!slot) return <div className="p-6">This space is no longer available</div>;
 
   const rate = slot[`${rateType}_rate` as const] as number;
   const durationError = rateType === "hourly" ? validate(durationSchema, duration) : null;

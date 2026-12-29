@@ -12,6 +12,7 @@ import { guardDecision, signInNext } from "@/lib/guard-decision";
 import { forceSignOut, shellState } from "@/lib/session";
 import { BottomTabs } from "@/components/BottomTabs";
 import { DesktopSidebar } from "@/components/DesktopSidebar";
+import { TyreLoader } from "@/components/TyreLoader";
 import { useQueryClient } from "@tanstack/react-query";
 
 export const Route = createFileRoute("/_authenticated")({
@@ -45,11 +46,7 @@ export const Route = createFileRoute("/_authenticated")({
 });
 
 function Shell() {
-  const {
-    data: profile,
-    isPending: profilePending,
-    isError: profileError,
-  } = useProfile();
+  const { data: profile, isPending: profilePending, isError: profileError } = useProfile();
   const state = shellState({
     isPending: profilePending,
     isError: profileError,
@@ -81,11 +78,7 @@ function Shell() {
   }, [router, qc]);
 
   if (state === "loading") {
-    return (
-      <div className="mobile-shell flex items-center justify-center">
-        <div className="text-sm text-muted-foreground">Loading…</div>
-      </div>
-    );
+    return <TyreLoader variant="fullscreen" status="Loading your account…" />;
   }
 
   // A settled query with no profile is not loading: it means no usable session

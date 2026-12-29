@@ -36,6 +36,23 @@ export function navItemsForRole(role: Profile["role"]): readonly NavItem[] {
 }
 
 /**
+ * Driver desktop rail: Home first, followed by the existing Explore / Bookings / Profile
+ * links. Mobile BottomTabs keeps its own five-tab list below.
+ */
+export const DESKTOP_DRIVER_NAV = [
+  { to: "/home", icon: Home, label: "Home" },
+  { to: "/map", icon: Map, label: "Explore" },
+  { to: "/reservations", icon: Calendar, label: "Bookings" },
+  { to: "/profile", icon: User, label: "Profile" },
+] as const;
+
+export type DesktopNavItem = (typeof DESKTOP_DRIVER_NAV)[number] | (typeof OWNER_NAV)[number];
+
+export function desktopNavItemsForRole(role: Profile["role"]): readonly DesktopNavItem[] {
+  return role === "driver" ? DESKTOP_DRIVER_NAV : OWNER_NAV;
+}
+
+/**
  * Bottom-bar entries. The desktop rail keeps `navItemsForRole` unchanged; only the
  * driver's mobile nav is the approved 5-tab layout (Home / Bookings / Map / Messages /
  * Profile). Messages is visible but aria-disabled until 005; it has no route.

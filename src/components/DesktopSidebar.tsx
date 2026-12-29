@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import type { Profile } from "@/lib/queries";
-import { navItemsForRole } from "@/components/nav-items";
+import { desktopNavItemsForRole } from "@/components/nav-items";
 import { ThemeQuickToggle } from "@/components/ThemeToggle";
 
 /**
@@ -9,7 +9,7 @@ import { ThemeQuickToggle } from "@/components/ThemeToggle";
  * remaining width at every window size.
  */
 export function DesktopSidebar({ role }: { role: Profile["role"] }) {
-  const items = navItemsForRole(role);
+  const items = desktopNavItemsForRole(role);
 
   return (
     <aside
