@@ -18,10 +18,10 @@ export type TyreLoaderMotion = {
 
 /**
  * Pure motion contract used by the component and unit tests. The return shape is kept
- * stable for existing consumers/tests; `animate` drives the premium wheel, road and
- * shadow motion. Reduced motion leaves a static wheel angle and static dashes/shadow
- * while the single sr-only status still announces loading. CSS `motion-safe:` and
- * `motion-reduce:` guards make the same preference hold before hydration.
+ * stable for existing consumers/tests; `animate` drives the Turbo Roll wheel, speed
+ * lines, dust and shadow. Reduced motion freezes a static illustration at -15° and
+ * leaves the single sr-only status as the only announcement. Motion-safe/motion-reduce
+ * CSS guards make the same preference hold before hydration.
  */
 export function tyreLoaderMotion(reducedMotion: boolean): TyreLoaderMotion {
   if (reducedMotion) {
@@ -52,37 +52,149 @@ export type TyreLoaderProps = {
   className?: string;
 };
 
-const SPOKE_ANGLES = [0, 72, 144, 216, 288] as const;
-const LANE_DASH = 12;
-const LANE_GAP = 12;
-/** A single dash period. `tyre-premium-lane` translates by exactly this distance. */
-const LANE_PERIOD = LANE_DASH + LANE_GAP;
-const STATIC_WHEEL_ANGLE = -14;
+/* Turbo Roll geometry — viewBox 0 0 120 120. */
+const WHEEL_CX = 72;
+const WHEEL_CY = 52;
+const TREAD_RADIUS = 40;
+const TREAD_STROKE_WIDTH = 6.5;
+const TREAD_BLOCKS_FULL = 12;
+const TREAD_BLOCKS_INLINE = 8;
+/* 12 blocks: period 30 dash-units = dash 14 + nominal gap 16.
+   8 blocks: period 45 dash-units = dash 18 + nominal gap 27. */
+const TREAD_DASH_12 = 14;
+const TREAD_GAP_12 = 16;
+const TREAD_DASH_8 = 18;
+const TREAD_GAP_8 = 27;
+const RUBBER_OUTER_RADIUS = 36;
+const RUBBER_INNER_RADIUS = 28;
+const ALLOY_RADIUS = 28;
+const CUTOUT_RADIUS = 6.5;
+const CUTOUT_ORBIT = 14;
+const CUTOUT_ANGLES = [-90, 30, 150] as const;
+const AXLE_RADIUS = 4.5;
+const SHADOW_CX = 72;
+const SHADOW_CY = 100;
+const SHADOW_RX = 24;
+const SHADOW_RY = 4;
+
+/* Speed lines sit fully left of the wheel's outer edge (x=28.75 at y=52):
+   right end 26, lengths 22/16/10 -> left ends 4/10/16. */
+const SPEED_RIGHT_X = 26;
+const SPEED_HALF_HEIGHT = 2.4;
+const SPEED_LINES = [
+  { y: 38, length: 22, delay: 0 },
+  { y: 52, length: 16, delay: 0.12 },
+  { y: 66, length: 10, delay: 0.24 },
+] as const;
+
+/* Three non-overlapping cloud clusters (5 overlapping puffs total) around (38,86);
+   each cluster is one compound path with a single fill + fillOpacity. */
+const DUST_CLOUDS = [
+  {
+    key: "front",
+    x: 38,
+    y: 86,
+    puffs: [
+      { cx: 0, cy: 0, r: 4.5 },
+      { cx: 4, cy: 3, r: 3.5 },
+    ],
+    delay: 0,
+  },
+  {
+    key: "left",
+    x: 24,
+    y: 93,
+    puffs: [
+      { cx: -2, cy: -1, r: 4 },
+      { cx: 2, cy: 1, r: 4 },
+    ],
+    delay: 0.25,
+  },
+  {
+    key: "upper",
+    x: 30,
+    y: 81.5,
+    puffs: [{ cx: 0, cy: 0, r: 4 }],
+    delay: 0.5,
+  },
+] as const;
+
+const STATIC_WHEEL_ANGLE = -15;
 
 /*
- * All motion is opt-in only under `prefers-reduced-motion: no-preference` via
- * `motion-safe:`. The matching `motion-reduce:animate-none` guard is kept for
- * clarity/defensive Tailwind output; no animation runs before hydration for reduced
- * motion. Post-hydration the matchMedia state removes these classes and locks the
- * wheel at STATIC_WHEEL_ANGLE.
+ * Every animated group uses both guards: `motion-safe:` runs the animation only
+ * for no-preference users (CSS-first, pre-hydration), while `motion-reduce:animate-none`
+ * documents/enforces the static path defensively. After hydration the reduced-motion
+ * state removes these classes entirely and locks the wheel at STATIC_WHEEL_ANGLE.
  */
 const SPIN_CLASS =
-  "origin-center motion-safe:animate-[tyre-premium-spin_2.4s_linear_infinite] motion-reduce:animate-none";
-const BOB_CLASS =
-  "motion-safe:animate-[tyre-premium-bob_1.4s_ease-in-out_infinite] motion-reduce:animate-none";
-const LANE_CLASS =
-  "motion-safe:animate-[tyre-premium-lane_0.9s_linear_infinite] motion-reduce:animate-none";
+  "origin-center motion-safe:animate-[tyre-turbo-spin_1.8s_linear_infinite] motion-reduce:animate-none";
+const BOUNCE_CLASS =
+  "motion-safe:animate-[tyre-turbo-bounce_0.8s_ease-in-out_infinite] motion-reduce:animate-none";
+const SPEED_CLASS =
+  "motion-safe:animate-[tyre-turbo-speed_0.65s_ease-out_infinite] motion-reduce:animate-none";
+const DUST_CLASS =
+  "motion-safe:animate-[tyre-turbo-dust_1.2s_ease-out_infinite] motion-reduce:animate-none";
 const SHADOW_CLASS =
-  "motion-safe:animate-[tyre-premium-shadow_1.6s_ease-in-out_infinite] motion-reduce:animate-none";
+  "motion-safe:animate-[tyre-turbo-shadow_0.8s_ease-in-out_infinite] motion-reduce:animate-none";
+
+const FRAME_CLASS: Record<TyreLoaderVariant, string> = {
+  inline: "size-6",
+  card: "size-16",
+  fullscreen: "size-32 sm:size-40",
+};
+
+function circlePath(cx: number, cy: number, radius: number): string {
+  const r = radius;
+  return `M ${(cx + r).toFixed(3)} ${cy.toFixed(3)} A ${r.toFixed(3)} ${r.toFixed(3)} 0 1 0 ${(cx - r).toFixed(3)} ${cy.toFixed(3)} A ${r.toFixed(3)} ${r.toFixed(3)} 0 1 0 ${(cx + r).toFixed(3)} ${cy.toFixed(3)} Z`;
+}
+
+/** Even-odd compound alloy disc: solid violet outer circle with 3 true transparent holes. */
+function alloyDiscPath(): string {
+  const holes = CUTOUT_ANGLES.map((angle) => {
+    const radians = (angle * Math.PI) / 180;
+    return circlePath(
+      Math.cos(radians) * CUTOUT_ORBIT,
+      Math.sin(radians) * CUTOUT_ORBIT,
+      CUTOUT_RADIUS,
+    );
+  });
+  return [circlePath(0, 0, ALLOY_RADIUS), ...holes].join(" ");
+}
+
+/** Rubber sidewall ring only (inner radius excludes the alloy), so cutouts reveal page bg. */
+function rubberRingPath(): string {
+  return `${circlePath(0, 0, RUBBER_OUTER_RADIUS)} ${circlePath(0, 0, RUBBER_INNER_RADIUS)}`;
+}
+
+/** Tapered speed line: pointed left end, rounded right end, right edge exactly at SPEED_RIGHT_X. */
+function speedLinePath(y: number, length: number): string {
+  const left = SPEED_RIGHT_X - length;
+  const capRadius = SPEED_HALF_HEIGHT;
+  const capCentre = SPEED_RIGHT_X - capRadius;
+  const shoulder = left + Math.min(3, length * 0.25);
+  return [
+    `M ${left.toFixed(2)} ${y}`,
+    `Q ${shoulder.toFixed(2)} ${(y - SPEED_HALF_HEIGHT).toFixed(2)} ${capCentre.toFixed(2)} ${(y - SPEED_HALF_HEIGHT).toFixed(2)}`,
+    `A ${capRadius} ${capRadius} 0 0 1 ${capCentre.toFixed(2)} ${(y + SPEED_HALF_HEIGHT).toFixed(2)}`,
+    `Q ${shoulder.toFixed(2)} ${(y + SPEED_HALF_HEIGHT).toFixed(2)} ${left.toFixed(2)} ${y}`,
+    "Z",
+  ].join(" ");
+}
+
+/** Single compound cloud path (all puffs in one path) => one fill, no translucent double-darkening. */
+function dustCloudPath(puffs: readonly { cx: number; cy: number; r: number }[]): string {
+  return puffs.map((puff) => circlePath(puff.cx, puff.cy, puff.r)).join(" ");
+}
 
 /**
- * Premium automotive tyre loader: crisp segmented pill treads, layered sidewall ring,
- * five-spoke alloy rim, static violet caliper accent, violet hub with specular highlight,
- * a horizontal road track with moving lane dashes and a pulsing ground shadow.
+ * USOP-003B.1 Turbo Roll: chunky cartoon tyre with separated pill tread blocks, a solid
+ * violet alloy disc with three true even-odd cutouts, a contrasting axle cap, three
+ * tapered speed lines, compound-path lavender dust clouds and a pulsing ground shadow.
  *
- * Decorative SVG is `aria-hidden`; the only text is the single sr-only status span.
- * All colour comes from the six approved CSS variables, with no raw hex and no SVG
- * gradient definitions/IDs, so simultaneous card and fullscreen instances cannot collide.
+ * Decorative SVG is aria-hidden; the only text is the single sr-only status span.
+ * All colour comes from --primary, --primary-foreground and --foreground; there are no
+ * raw hex colours, gradients, filters, blur, SVG gradient definitions or generated IDs.
  */
 export function TyreLoader({
   variant = "inline",
@@ -91,13 +203,19 @@ export function TyreLoader({
 }: TyreLoaderProps) {
   const reducedMotion = usePrefersReducedMotion();
   const motion = tyreLoaderMotion(reducedMotion);
+  const inline = variant === "inline";
+  const fullscreen = variant === "fullscreen";
+  const treadDasharray = inline
+    ? `${TREAD_DASH_8} ${TREAD_GAP_8}`
+    : `${TREAD_DASH_12} ${TREAD_GAP_12}`;
+  const treadBlocks = inline ? TREAD_BLOCKS_INLINE : TREAD_BLOCKS_FULL;
 
   return (
     <div
       className={cn(
-        "tyre-loader",
-        `tyre-loader--${variant}`,
-        motion.animate ? "tyre-loader--animated" : "tyre-loader--static",
+        fullscreen
+          ? "fixed inset-0 z-50 grid place-items-center"
+          : cn("inline-flex shrink-0 items-center justify-center", FRAME_CLASS[variant]),
         className,
       )}
       data-variant={variant}
@@ -108,155 +226,130 @@ export function TyreLoader({
       <span className="sr-only" role="status" aria-live="polite">
         {status}
       </span>
-      <div className="tyre-loader-stage" aria-hidden="true">
-        <svg
-          viewBox="0 0 184 156"
-          className="block h-full w-full"
-          aria-hidden="true"
-          focusable="false"
-        >
-          {/* Ground shadow pulse */}
-          <g transform="translate(92 142)">
+      <div
+        className={cn("relative", fullscreen ? FRAME_CLASS.fullscreen : "size-full")}
+        aria-hidden="true"
+        data-part="stage"
+      >
+        <svg viewBox="0 0 120 120" className="block size-full" aria-hidden="true" focusable="false">
+          {/* Speed lines — behind the wheel, fully visible left of its outer edge */}
+          {!inline &&
+            SPEED_LINES.map((line, index) => (
+              <path
+                key={line.y}
+                data-part={`speed-line-${index + 1}`}
+                d={speedLinePath(line.y, line.length)}
+                fill="var(--primary)"
+                className={motion.animate ? SPEED_CLASS : undefined}
+                style={motion.animate ? { animationDelay: `${line.delay}s` } : undefined}
+              />
+            ))}
+
+          {/* Ground shadow directly beneath the tyre */}
+          <g transform={`translate(${SHADOW_CX} ${SHADOW_CY})`}>
             <ellipse
               data-part="ground-shadow"
-              rx="48"
-              ry="4.5"
-              fill="var(--foreground)"
-              opacity="0.18"
-              className={motion.animate ? SHADOW_CLASS : undefined}
+              rx={SHADOW_RX}
+              ry={SHADOW_RY}
+              fill="var(--primary)"
+              className={cn("opacity-[0.34]", motion.animate ? SHADOW_CLASS : undefined)}
+              style={{ transformBox: "fill-box", transformOrigin: "center" }}
             />
           </g>
 
-          {/* Horizontal road track + one-period looping lane dashes */}
-          <g data-part="road-track">
-            <rect x="6" y="126" width="172" height="8" rx="4" fill="var(--border)" />
-            <rect x="8" y="128" width="168" height="4" rx="2" fill="var(--muted)" />
-          </g>
-          <g
-            data-part="lane-dashes"
-            data-lane-period={LANE_PERIOD}
-            className={motion.animate ? LANE_CLASS : undefined}
-          >
-            <line
-              x1="8"
-              y1="130"
-              x2="200"
-              y2="130"
-              stroke="var(--primary)"
-              strokeWidth="4"
-              strokeLinecap="round"
-              strokeDasharray={`${LANE_DASH} ${LANE_GAP}`}
-            />
-          </g>
+          {/* Dust clouds — compound paths, single fill, behind the wheel */}
+          {!inline &&
+            DUST_CLOUDS.map((cloud) => (
+              <g key={cloud.key} transform={`translate(${cloud.x} ${cloud.y})`}>
+                <g
+                  data-part={`dust-${cloud.key}`}
+                  data-cloud-puffs={cloud.puffs.length}
+                  className={motion.animate ? DUST_CLASS : undefined}
+                  style={
+                    motion.animate
+                      ? {
+                          animationDelay: `${cloud.delay}s`,
+                          transformBox: "fill-box",
+                          transformOrigin: "center",
+                        }
+                      : { transformBox: "fill-box", transformOrigin: "center" }
+                  }
+                >
+                  <path
+                    d={dustCloudPath(cloud.puffs)}
+                    fill="var(--primary)"
+                    fillOpacity="0.4"
+                    fillRule="nonzero"
+                  />
+                </g>
+              </g>
+            ))}
 
-          {/* Wheel: outer translate fixes the hub centre; bob wraps the whole wheel */}
-          <g transform="translate(92 60)">
-            <g className={motion.animate ? BOB_CLASS : undefined}>
+          {/* Wheel: centred on (72,52); bounce wraps spin; static angle when reduced */}
+          <g transform={`translate(${WHEEL_CX} ${WHEEL_CY})`}>
+            <g className={motion.animate ? BOUNCE_CLASS : undefined}>
               <g
                 data-part="wheel"
                 className={motion.animate ? SPIN_CLASS : undefined}
                 transform={motion.animate ? undefined : `rotate(${STATIC_WHEEL_ANGLE})`}
                 style={{ transformBox: "fill-box", transformOrigin: "center" }}
               >
-                {/* Sidewall depth ring */}
-                <circle data-part="sidewall" r="46" fill="var(--foreground)" />
-                <circle r="40" fill="none" stroke="var(--muted)" strokeWidth="8" opacity="0.95" />
+                {/* Rubber mass ring (empty centre lets cutouts reveal page background) */}
+                <path
+                  data-part="rubber-mass"
+                  d={rubberRingPath()}
+                  fill="var(--foreground)"
+                  fillOpacity="0.16"
+                  fillRule="evenodd"
+                />
                 <circle
-                  r="35.5"
+                  data-part="rubber-rim"
+                  r={RUBBER_OUTER_RADIUS}
                   fill="none"
-                  stroke="var(--border)"
+                  stroke="var(--foreground)"
+                  strokeOpacity="0.32"
                   strokeWidth="1.5"
-                  opacity="0.9"
+                />
+                <circle
+                  data-part="sidewall-definition"
+                  r="32"
+                  fill="none"
+                  stroke="var(--foreground)"
+                  strokeOpacity="0.18"
+                  strokeWidth="1"
                 />
 
-                {/* Crisp segmented pill treads (18 pills around a 360-unit path) */}
+                {/* Segmented pill treads: 12 blocks (full) / 8 blocks (inline), dash gaps computed */}
                 <circle
-                  data-part="tread-pills"
-                  r="46"
+                  data-part="tread-blocks"
+                  data-blocks={treadBlocks}
+                  r={TREAD_RADIUS}
                   fill="none"
                   pathLength={360}
-                  stroke="var(--card)"
-                  strokeWidth="9"
+                  stroke="var(--foreground)"
+                  strokeWidth={TREAD_STROKE_WIDTH}
                   strokeLinecap="round"
-                  strokeDasharray="10 10"
+                  strokeDasharray={treadDasharray}
                 />
 
-                {/* Alloy rim base + brake disc */}
-                <circle r="31" fill="var(--card)" stroke="var(--border)" strokeWidth="2.5" />
-                <circle r="24" fill="none" stroke="var(--muted)" strokeWidth="1.5" opacity="0.8" />
-
-                {/* Five-spoke alloy rim */}
-                <g data-part="alloy-spokes">
-                  {SPOKE_ANGLES.map((angle) => (
-                    <g key={angle} transform={`rotate(${angle})`}>
-                      <rect
-                        x="1"
-                        y="-4"
-                        width="29"
-                        height="8"
-                        rx="4"
-                        fill="var(--card)"
-                        stroke="var(--border)"
-                        strokeWidth="1.6"
-                      />
-                      <rect
-                        x="4"
-                        y="-2"
-                        width="22"
-                        height="1.6"
-                        rx="0.8"
-                        fill="var(--primary-foreground)"
-                        opacity="0.55"
-                      />
-                    </g>
-                  ))}
-                </g>
-
-                {/* Violet hub base (specular highlight is a static overlay below) */}
-                <g data-part="hub">
-                  <circle r="12.5" fill="var(--primary)" stroke="var(--border)" strokeWidth="2" />
-                  <circle
-                    r="7"
-                    fill="none"
-                    stroke="var(--primary-foreground)"
-                    strokeWidth="1.4"
-                    opacity="0.45"
-                  />
-                </g>
-              </g>
-
-              {/* Static overlays: do not spin with the wheel */}
-              <g data-part="caliper" transform="rotate(28)">
-                <rect
-                  x="25"
-                  y="-8"
-                  width="14"
-                  height="16"
-                  rx="5"
+                {/* Solid even-odd alloy disc with three true transparent cutouts */}
+                <path
+                  data-part="alloy-disc"
+                  d={alloyDiscPath()}
                   fill="var(--primary)"
-                  stroke="var(--border)"
+                  fillRule="evenodd"
+                />
+
+                {/* Axle cap: contrasting dot + thin foreground ring */}
+                <circle
+                  data-part="axle-cap"
+                  r={AXLE_RADIUS}
+                  fill="var(--primary-foreground)"
+                  stroke="var(--foreground)"
+                  strokeOpacity="0.45"
                   strokeWidth="1.5"
                 />
-                <rect
-                  x="28"
-                  y="-5"
-                  width="3"
-                  height="10"
-                  rx="1.5"
-                  fill="var(--primary-foreground)"
-                  opacity="0.7"
-                />
               </g>
-              <ellipse
-                data-part="hub-specular"
-                cx="-4"
-                cy="-4.5"
-                rx="4"
-                ry="2.4"
-                fill="var(--primary-foreground)"
-                opacity="0.9"
-                transform="rotate(-25 -4 -4.5)"
-              />
             </g>
           </g>
         </svg>
