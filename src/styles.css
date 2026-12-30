@@ -614,3 +614,37 @@
     animation: none !important;
   }
 }
+@keyframes tyre-premium-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes tyre-premium-bob {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+@keyframes tyre-premium-lane {
+  from {
+    transform: translateX(0px);
+  }
+  to {
+    transform: translateX(-24px);
+  }
+}
+@keyframes tyre-premium-shadow {
+  0%,
+  100% {
+    opacity: 0.18;
+  }
+  50% {
+    opacity: 0.08;
+  }
+}
