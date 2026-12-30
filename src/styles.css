@@ -614,7 +614,7 @@
     animation: none !important;
   }
 }
-@keyframes tyre-premium-spin {
+@keyframes tyre-turbo-spin {
   from {
     transform: rotate(0deg);
   }
@@ -622,29 +622,55 @@
     transform: rotate(360deg);
   }
 }
-@keyframes tyre-premium-bob {
+@keyframes tyre-turbo-bounce {
   0%,
   100% {
-    transform: translateY(0px);
+    transform: translateY(2.3px);
   }
   50% {
-    transform: translateY(-2px);
+    transform: translateY(-2.3px);
   }
 }
-@keyframes tyre-premium-lane {
-  from {
+@keyframes tyre-turbo-speed {
+  0% {
+    opacity: 0;
     transform: translateX(0px);
   }
-  to {
-    transform: translateX(-24px);
+  18% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 0.8;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-2px);
   }
 }
-@keyframes tyre-premium-shadow {
+@keyframes tyre-turbo-dust {
+  0% {
+    opacity: 0;
+    transform: translateX(3px) scale(0.78);
+  }
+  22% {
+    opacity: 0.9;
+  }
+  60% {
+    opacity: 0.7;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-5px) scale(1.12);
+  }
+}
+@keyframes tyre-turbo-shadow {
   0%,
   100% {
-    opacity: 0.18;
+    opacity: 0.36;
+    transform: scaleX(1);
   }
   50% {
-    opacity: 0.08;
+    opacity: 0.30;
+    transform: scaleX(0.92);
   }
 }
